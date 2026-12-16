@@ -1,0 +1,6 @@
+on:
+  workflow_call:
+    inputs:
+      python-version: {type: string, required: true}
+jobs:
+  test: {runs-on: ubuntu-latest, steps: [{run: echo hi}]}

@@ -1,0 +1,12 @@
+id: cicd-reusable-inputs
+title: Turn the CI job into a reusable workflow with inputs
+track: cicd
+level: intermediate
+kind: lab
+exampleApp: true
+editorFiles: [.github/workflows/ci.yml, .github/workflows/python-ci.yml]
+hints:
+  - "A reusable workflow starts on `workflow_call`. Its inputs go under it: `on: workflow_call: inputs: python-version: {type: string, required: true}`, and `run-lint` with `type: boolean` and `default: true`."
+  - "Move the whole `test` job, steps and all, into `python-ci.yml`. Inside it, read the inputs as `${{ inputs.python-version }}` (in `setup-python`'s `with:`) and `${{ inputs.run-lint }}` (in the syntax check's `if:`)."
+  - "A job that calls a reusable workflow has no `runs-on` or `steps`: the callee's jobs bring their own. It has `uses: ./.github/workflows/python-ci.yml` and a `with:` map of inputs."
+  - "Quote the version: `python-version: \"3.12\"`. Unquoted, YAML reads `3.10` as the number 3.1. Run `actionlint` in the terminal: it checks the caller's `with:` against the callee's inputs."

@@ -1,0 +1,25 @@
+name: Python CI
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        type: string
+        required: true
+      run-lint:
+        type: boolean
+        default: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Syntax check
+        if: ${{ inputs.run-lint }}
+        run: python -m compileall -q app
+      - run: python -m unittest discover -s app
