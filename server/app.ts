@@ -221,7 +221,7 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
     return reply.code(204).send()
   })
 
-  // Lint as the Learner types: hadolint for Dockerfiles, the Compose schema for compose files. No sandbox involved.
+  // Lint as the Learner types: hadolint for Dockerfiles, the Compose schema for compose files, tflint for .tf files. No sandbox involved.
   app.post<{ Body: { path: string; content: string } }>('/api/validate', {
     schema: { body: { type: 'object', additionalProperties: false, required: ['path', 'content'], properties: { path: { type: 'string' }, content: { type: 'string' } } } },
   }, async (req) => validate(req.body.path, req.body.content))
