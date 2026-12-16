@@ -1,0 +1,33 @@
+name: PR comment
+
+# Privileged half: runs from the default branch after PR finishes, may comment, and never checks out or runs PR code.
+on:
+  workflow_run:
+    workflows: [PR]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: results
+          path: results
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+      # The artifact was written by PR code: treat it as data and accept only a number and a known outcome.
+      - run: |
+          pr=$(cat results/pr) outcome=$(cat results/outcome)
+          case "$pr" in ''|*[!0-9]*) echo "not a PR number: $pr"; exit 1 ;; esac
+          case "$outcome" in success|failure|cancelled|skipped) ;; *) echo "unknown outcome"; exit 1 ;; esac
+          gh pr comment "$pr" --body "Tests: $outcome"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

@@ -1,0 +1,17 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  publish:
+    # The callee's jobs can keep or lower these, never raise them.
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      registry: registry.example-org.com
+    secrets:
+      registry_token: ${{ secrets.REGISTRY_TOKEN }}
