@@ -99,3 +99,16 @@ test('a Terraform Lab gets the Terraform sandbox: its tools work and init instal
   assert.equal(r.reason, undefined)
   assert.equal(r.passed, true)
 })
+
+test('a CI/CD Lab gets the CI/CD sandbox: actionlint, python3 with PyYAML and git work with the network cut', async (t) => {
+  const { docker, offline } = await offlineBoxes(t)
+  const box = await offline.create(96, 'cicd')
+  assert.notEqual((await docker.getContainer(box).inspect()).Config.Image, 'docker:dind')
+  await offline.destroy(96)
+
+  const contentDir = join(tmp, 'cicd')
+  cpSync(join(import.meta.dirname, 'fixtures', 'selftest', 'cicd', 'labs', 'st-cicd'), join(contentDir, 'cicd', 'labs', 'st-cicd'), { recursive: true })
+  const [r] = await selfTest(offline, contentDir, 'st-cicd')
+  assert.equal(r.reason, undefined)
+  assert.equal(r.passed, true)
+})
