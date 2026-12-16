@@ -1,0 +1,2 @@
+# The reusable test workflow other repos will call. It starts on workflow_call, not on push or pull_request.
+# Move the test job here from ci.yml, with inputs python-version (string, required) and run-lint (boolean, default true).
