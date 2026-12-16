@@ -6,7 +6,7 @@ import os
 import tempfile
 import unittest
 
-from cicd import criterion, fail, lint, load
+from cicd import criterion, expand_matrix, fail, glob_match, lint, load
 
 
 TMP = tempfile.TemporaryDirectory()  # removed at exit, so the image build leaves no test folders behind
@@ -79,6 +79,57 @@ class Criterion(unittest.TestCase):
 
     def test_any_exception_is_a_failing_result_with_the_same_id(self):
         self.assertEqual(printed(lambda: {}["jobs"]), [{"id": "c", "title": "A criterion", "pass": False, "message": "KeyError: 'jobs'"}])
+
+
+class GlobMatch(unittest.TestCase):
+    def test_a_single_star_stops_at_a_slash(self):
+        self.assertTrue(glob_match("app/*", "app/x.py"))
+        self.assertFalse(glob_match("app/*", "app/sub/x.py"))
+
+    def test_a_double_star_crosses_slashes(self):
+        self.assertTrue(glob_match("app/**", "app/sub/x.py"))
+        self.assertTrue(glob_match("**/README.md", "README.md"))
+        self.assertTrue(glob_match("**.js", "src/js/app.js"))
+        self.assertFalse(glob_match("app/**", "docs/readme.md"))
+
+    def test_other_characters_are_literal(self):
+        self.assertTrue(glob_match(".github/workflows/ci.yml", ".github/workflows/ci.yml"))
+        self.assertFalse(glob_match(".github/workflows/ci.yml", ".github/workflows/ciXyml"))
+
+    def test_a_list_applies_its_patterns_in_order(self):
+        self.assertFalse(glob_match(["docs/**", "!docs/*.md"], "docs/readme.md"))
+        self.assertTrue(glob_match(["docs/**", "!docs/*.md", "docs/readme.md"], "docs/readme.md"))
+        self.assertTrue(glob_match(["docs/**", "!docs/*.md"], "docs/sub/readme.md"))
+        self.assertFalse(glob_match(["!docs/**"], "app/x.py"))
+
+
+class ExpandMatrix(unittest.TestCase):
+    def test_exclude_removes_every_combination_it_partly_matches(self):
+        strategy = {"matrix": {"os": ["linux", "windows"], "py": ["3.11", "3.12"], "arch": ["x64", "arm"],
+                               "exclude": [{"os": "windows", "py": "3.11"}]}}
+        self.assertEqual(len(expand_matrix(strategy)), 6)
+        self.assertNotIn({"os": "windows", "py": "3.11", "arch": "arm"}, expand_matrix(strategy))
+
+    def test_include_extends_matching_combinations_or_adds_its_own(self):
+        # The worked example in GitHub's "Expanding or adding matrix configurations".
+        strategy = {"matrix": {"fruit": ["apple", "pear"], "animal": ["cat", "dog"], "include": [
+            {"color": "green"},
+            {"color": "pink", "animal": "cat"},
+            {"fruit": "apple", "shape": "circle"},
+            {"fruit": "banana"},
+            {"fruit": "banana", "animal": "cat"},
+        ]}}
+        self.assertEqual(expand_matrix(strategy), [
+            {"fruit": "apple", "animal": "cat", "color": "pink", "shape": "circle"},
+            {"fruit": "apple", "animal": "dog", "color": "green", "shape": "circle"},
+            {"fruit": "pear", "animal": "cat", "color": "pink"},
+            {"fruit": "pear", "animal": "dog", "color": "green"},
+            {"fruit": "banana"},
+            {"fruit": "banana", "animal": "cat"},
+        ])
+
+    def test_a_matrix_of_only_include_runs_each_entry(self):
+        self.assertEqual(expand_matrix({"matrix": {"include": [{"a": 1}, {"b": 2}]}}), [{"a": 1}, {"b": 2}])
 
 
 if __name__ == "__main__":

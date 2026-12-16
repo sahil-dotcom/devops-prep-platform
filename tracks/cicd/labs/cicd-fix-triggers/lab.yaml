@@ -1,0 +1,12 @@
+id: cicd-fix-triggers
+title: Fix the triggers that never fire
+track: cicd
+level: beginner
+kind: break-and-fix
+exampleApp: true
+editorFiles: [.github/workflows/ci.yml]
+hints:
+  - "Run actionlint in the terminal. It finds three problems in on:, and GitHub refuses to run a workflow with any of them."
+  - "An event takes either branches or branches-ignore, and either paths or paths-ignore, never both. To include and exclude in one list, use paths with a later '!' pattern."
+  - "In a filter, * stops at a slash: app/* matches app/app.py but not app/sub/x.py. app/** matches every file under app/."
+  - "Give push and pull_request the same paths: ['app/**', '.github/workflows/ci.yml']. A cron runs weekly when the day of the week is the only field that limits the day: '17 3 * * 1' is Mondays at 03:17 UTC."
