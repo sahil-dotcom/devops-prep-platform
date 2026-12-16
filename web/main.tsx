@@ -54,6 +54,7 @@ function TrackPage({ id }: { id: string }) {
     <main>
       <a href="/">All Tracks</a>
       <h1>{path.title}</h1>
+      {id === 'terraform' && <p role="note">This Track needs internet and your AWS sandbox account: see "Terraform Track setup" in the README.</p>}
       <p>{path.nextUp ? <>Next up: <a href={`/labs/${path.nextUp.id}`}>{path.nextUp.title}</a></> : any ? 'Every Lab is passed.' : 'No Labs yet.'}</p>
       {any && (
         <section aria-labelledby="review">

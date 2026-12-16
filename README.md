@@ -102,7 +102,9 @@ The Terraform Track runs against a real AWS account that you own (see `docs/adr/
    Set `AWS_PROFILE=tftrack-admin` in `.env`. Then replace the four `TFTRACK_` lines with the values from `terraform -chdir=tracks/terraform/bootstrap output -raw env`.
 5. **Optional, if the account is in an AWS Organization:** attach `tracks/terraform/bootstrap/optional-scp.json` to it as a service control policy. It denies every region except `us-east-1` (edit it if you chose another), and denies EC2 instances, NAT gateways, RDS, new KMS keys and new Secrets Manager secrets. This applies to every user in the account, including you.
 
-When your sign-in expires, run `aws sso login --profile tftrack-admin` again.
+6. **Restart the app** (`docker compose up -d`). It reads `.env` and mounts your `~/.aws` read-only, except `~/.aws/sso/cache`, which it mounts writable so it can save a refreshed sign-in token. It never writes anything else there. If you started the app before you had a `~/.aws` folder, Docker created it owned by root: run `sudo chown -R "$USER" ~/.aws` once.
+
+When your sign-in expires, the app says so when you open a Terraform Lab or press Check. Run `aws sso login --profile tftrack-admin` again.
 
 ## Progress
 

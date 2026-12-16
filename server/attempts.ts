@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import type { Db } from './db.ts'
 import { exampleAppDir, type Lab } from './content.ts'
 import type { Isolation, Sandboxes } from './sandbox.ts'
+import { AWS_TRACK, credentialsFile, labCredentials, labEnv, type AwsConfig, type AwsCredentials } from './aws.ts'
 import { Ajv } from 'ajv'
 
 export type AttemptState = 'Starting' | 'Active' | 'Passed' | 'Gave up'
@@ -46,29 +47,29 @@ export function parseCheck(stdout: string): { results: Result[]; error?: string 
 }
 
 /** Stream one of the Lab's scripts into /run/lab, run it in /lab, and delete it. */
-export async function runScript(boxes: Sandboxes, box: string, lab: Lab, script: string, timeoutSeconds: number) {
+export async function runScript(boxes: Sandboxes, box: string, lab: Lab, script: string, timeoutSeconds: number, env?: string[]) {
   await boxes.putFile(box, `/run/lab/${script}`, readFileSync(join(lab.dir, script)))
-  const r = await boxes.run(box, ['sh', `/run/lab/${script}`], { workdir: '/lab', timeoutSeconds })
+  const r = await boxes.run(box, ['sh', `/run/lab/${script}`], { workdir: '/lab', timeoutSeconds, env })
   await boxes.run(box, ['rm', '-rf', '/run/lab'])
   return r
 }
 
 /** Starting files into /lab, then the Example App into /lab/app when the Lab opts in, then setup.sh. Returns the setup log when it fails, else undefined. */
-export async function setupLab(boxes: Sandboxes, box: string, lab: Lab): Promise<string | undefined> {
+export async function setupLab(boxes: Sandboxes, box: string, lab: Lab, env?: string[]): Promise<string | undefined> {
   const files = join(lab.dir, 'files')
   if (existsSync(files)) await boxes.putDir(box, files, '/lab')
   else await boxes.run(box, ['mkdir', '-p', '/lab'])
   if (lab.exampleApp) await boxes.putDir(box, exampleAppDir(lab.dir), '/lab/app')
   const timeout = lab.setupTimeoutSeconds ?? 120
-  const r = await runScript(boxes, box, lab, 'setup.sh', timeout)
+  const r = await runScript(boxes, box, lab, 'setup.sh', timeout, env)
   if (r.code === 0) return undefined
   return `${r.stdout}${r.stderr}\n[${r.timedOut ? `setup timed out after ${timeout} s` : `setup exited with code ${r.code}`}]`
 }
 
 /** Run check.sh and parse its results. */
-export async function runCheck(boxes: Sandboxes, box: string, lab: Lab): Promise<{ results: Result[]; error?: string; log: string }> {
+export async function runCheck(boxes: Sandboxes, box: string, lab: Lab, env?: string[]): Promise<{ results: Result[]; error?: string; log: string }> {
   const timeout = lab.checkTimeoutSeconds ?? 180
-  const r = await runScript(boxes, box, lab, 'check.sh', timeout)
+  const r = await runScript(boxes, box, lab, 'check.sh', timeout, env)
   const { results, error } = r.timedOut ? { results: [], error: `the check timed out after ${timeout} s` } : parseCheck(r.stdout)
   return { results, error, log: r.stderr }
 }
@@ -76,7 +77,7 @@ export async function runCheck(boxes: Sandboxes, box: string, lab: Lab): Promise
 /** A file of the Lab's content, or undefined when it is not there. */
 const readLab = (lab: Lab, ...p: string[]) => existsSync(join(lab.dir, ...p)) ? readFileSync(join(lab.dir, ...p), 'utf8') : undefined
 
-export function attempts({ db, boxes, isolation, labs }: { db: Db; boxes: Sandboxes; isolation: Isolation; labs: Map<string, Lab> }) {
+export function attempts({ db, boxes, isolation, labs, aws }: { db: Db; boxes: Sandboxes; isolation: Isolation; labs: Map<string, Lab>; aws?: AwsConfig }) {
   const view = (r: Row, extra: Partial<AttemptView> = {}): AttemptView => ({
     id: r.id, labId: r.lab_id, state: r.state, isolation, number: r.number, resetCount: r.reset_count, activeSeconds: r.active_seconds,
     hints: labs.get(r.lab_id)?.hints.slice(0, r.hints_used) ?? [], ...extra,
@@ -93,14 +94,34 @@ export function attempts({ db, boxes, isolation, labs }: { db: Db; boxes: Sandbo
   }
   const setState = (id: number, state: AttemptState) => db.prepare('update attempts set state = ? where id = ?').run(state, id)
 
+  const install = (db.prepare('select id from install').get() as { id: string }).id
+  const attemptId = (id: number) => `${install}-${id}`
+  /** Fresh Lab-role credentials for a Terraform Attempt, undefined for other Tracks. Throws Refused. */
+  const credentials = (id: number, lab: Lab) => lab.track === AWS_TRACK ? labCredentials(aws, attemptId(id)) : undefined
+  // Written whole, then renamed, so a running terraform never reads half a file. Never in /lab: not an editor file, never in a saved copy.
+  async function putCredentials(box: string, c: AwsCredentials) {
+    const r = await boxes.run(box, ['sh', '-c', 'umask 077 && mkdir -p /root/.aws && cat > /root/.aws/.credentials.new && mv /root/.aws/.credentials.new /root/.aws/credentials'],
+      { stdin: Buffer.from(credentialsFile(c)) })
+    if (r.code !== 0) throw new Error(`writing the AWS credentials into the sandbox failed: ${r.stderr}`)
+  }
+  /** Rewrite a running Terraform sandbox's credentials: before Check (and teardown), and every 45 min. */
+  async function refreshCredentials(id: number, lab: Lab, box: string) {
+    const c = await credentials(id, lab)
+    if (c) await putCredentials(box, c)
+  }
+  /** The per-Attempt environment of a Terraform Attempt's execs; none for other Tracks. */
+  const env = (id: number, lab: Lab, script: boolean) => lab.track === AWS_TRACK && aws ? labEnv(aws, attemptId(id), script) : undefined
+
   /**
    * Fresh sandbox, starting files into /lab, then setup.sh streamed into /run/lab, run, and deleted;
    * then the Learner's files from the latest copy taken since the last Reset (none for a new Attempt or right after a Reset).
    */
   async function build(row: Row, lab: Lab): Promise<AttemptView> {
+    const creds = await credentials(row.id, lab) // first, so a refused Attempt starts no sandbox
     await boxes.destroy(row.id)
     const box = await boxes.create(row.id, lab.track)
-    const setupLog = await setupLab(boxes, box, lab)
+    if (creds) await putCredentials(box, creds)
+    const setupLog = await setupLab(boxes, box, lab, env(row.id, lab, true))
     if (setupLog !== undefined) return view(row, { setupFailed: true, setupLog })
     const copy = db.prepare('select files from file_copies where attempt_id = ? and taken_at > ? order by id desc limit 1').get(row.id, row.reset_at ?? '') as { files: string } | undefined
     // Only files that are still editor files: the Attempt continues on the Lab's current content.
@@ -155,8 +176,9 @@ export function attempts({ db, boxes, isolation, labs }: { db: Db; boxes: Sandbo
 
     /** Stream check.sh into /run/lab, run it in /lab, delete it, and parse its results. All passing moves Active to Passed. */
     async check(id: number, lab: Lab, box: string): Promise<CheckView> {
+      await refreshCredentials(id, lab, box)
       await saveCopy(id, lab, box)
-      const { results, error, log } = await runCheck(boxes, box, lab)
+      const { results, error, log } = await runCheck(boxes, box, lab, env(id, lab, true))
       let row = get(id)!
       if (!error && row.state === 'Active' && results.every((c) => c.pass)) {
         db.prepare(`update attempts set state = 'Passed', ended_at = ? where id = ?`).run(now(), id)
@@ -179,6 +201,20 @@ export function attempts({ db, boxes, isolation, labs }: { db: Db; boxes: Sandbo
       // Returning: Starting while it rebuilds, so a failed setup leaves it ready for Retry.
       setState(last.id, 'Starting')
       return build({ ...last, state: 'Starting' }, lab)
+    },
+
+    /** The terminal's environment for an Attempt. */
+    terminalEnv(id: number) {
+      const row = get(id), lab = row && labs.get(row.lab_id)
+      return (lab && env(id, lab, false)) ?? []
+    },
+
+    /** Fresh credentials into every running Terraform sandbox. */
+    async refreshCredentials() {
+      for (const b of await boxes.list()) {
+        const row = get(b.attemptId), lab = row && labs.get(row.lab_id)
+        if (b.running && lab) await refreshCredentials(b.attemptId, lab, b.id)
+      }
     },
 
     /** Leave every sandbox, saving Active Attempts' files: on shutdown, and at startup for sandboxes left by a crash. */

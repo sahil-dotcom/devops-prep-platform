@@ -6,15 +6,17 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev:server": "node --watch server/main.ts",
+    "dev:server": "node --env-file-if-exists=.env --watch server/main.ts",
     "dev:web": "vite",
     "build": "vite build",
-    "start": "node server/main.ts",
+    "start": "node --env-file-if-exists=.env server/main.ts",
     "test": "LOG_LEVEL=silent node --test \"server/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "selftest": "node server/selftest.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-sts": "^3.1191.0",
+    "@aws-sdk/credential-providers": "^3.1191.0",
     "@fastify/static": "^11.0.0",
     "@fastify/websocket": "^11.3.8",
     "ajv": "^8.20.0",

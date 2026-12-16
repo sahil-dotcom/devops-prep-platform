@@ -9,6 +9,7 @@ import { sandboxes, type Isolation } from './sandbox.ts'
 import { attempts as attemptsModel, type AttemptState } from './attempts.ts'
 import { validate } from './validate.ts'
 import { answers as answersModel, loadQuestions } from './questions.ts'
+import { Refused, type AwsConfig } from './aws.ts'
 
 export type AppOptions = {
   dbPath: string
@@ -17,9 +18,11 @@ export type AppOptions = {
   instance: string
   isolation?: Isolation
   webRoot?: string
+  /** AWS for the Terraform Track; without it Terraform Attempts are refused. */
+  aws?: AwsConfig
 }
 
-export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', webRoot }: AppOptions) {
+export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', webRoot, aws }: AppOptions) {
   const db = openDb(dbPath)
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } })
   const allLabs = loadLabs(contentDir, (msg) => app.log.warn(msg))
@@ -37,7 +40,7 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
   const answers = answersModel(db)
   const boxes = sandboxes({ docker: new Docker(), instance, isolation })
   // Every loaded Lab, so leaving a hidden Lab's sandbox still saves the Learner's files; its Attempts reappear once it verifies.
-  const attempts = attemptsModel({ db, boxes, isolation, labs: allLabs })
+  const attempts = attemptsModel({ db, boxes, isolation, labs: allLabs, aws })
 
   app.register(fastifyWebsocket)
   // Localhost app that holds the Docker socket: refuse other sites (CSRF, cross-site WebSocket) and DNS-rebound Host names.
@@ -49,7 +52,11 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
   // Save the Learner's files before sandboxes go. A failure is logged, not fatal: the app must still start and stop.
   const leaveAll = () => attempts.leaveAll().catch((e) => app.log.warn(`could not save an Attempt's files: ${e.message}`))
   app.addHook('onReady', async () => { await leaveAll(); await boxes.cleanup() })
-  app.addHook('onClose', async () => { await leaveAll(); await boxes.cleanup(); db.close() })
+  // A role chained from an Identity Center session lasts at most 1 h, and a running shell's environment cannot be refreshed: so a file, every 45 min.
+  const refresh = setInterval(() => attempts.refreshCredentials().catch((e) => app.log.warn(`could not refresh AWS credentials: ${e.message}`)), 45 * 60_000)
+  app.addHook('onClose', async () => { clearInterval(refresh); await leaveAll(); await boxes.cleanup(); db.close() })
+  // Refusals the Learner can fix (wrong account, expired sign-in) keep the API's { error } shape.
+  app.setErrorHandler((e, _req, reply) => { if (e instanceof Refused) return reply.code(409).send({ error: e.message }); throw e })
 
   app.get('/api/health', async () => {
     db.prepare('select 1').get()
@@ -235,7 +242,7 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
       socket.on('message', (m: Buffer, isBinary: boolean) => onFrame(m, isBinary))
       const box = await boxes.runningId(Number(req.params.id))
       if (!box) return socket.close(4404, 'no running sandbox for this Attempt')
-      const { stream, resize } = await boxes.terminal(box)
+      const { stream, resize } = await boxes.terminal(box, attempts.terminalEnv(Number(req.params.id)))
       stream.on('data', (d: Buffer) => socket.send(d))
       stream.on('end', () => socket.close())
       socket.on('close', () => stream.end())

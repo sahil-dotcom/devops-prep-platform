@@ -8,7 +8,7 @@ import { contentHash, OWN_IMAGE } from './content.ts'
 
 export type Isolation = 'sysbox' | 'privileged'
 export type RunResult = { code: number; stdout: string; stderr: string; timedOut: boolean }
-type RunOptions = { stdin?: Buffer; timeoutSeconds?: number; workdir?: string }
+type RunOptions = { stdin?: Buffer; timeoutSeconds?: number; workdir?: string; env?: string[] }
 
 const DIND = 'docker:dind'
 const MIRROR = ['--registry-mirror=http://hubmirror:5000', '--insecure-registry=hubmirror:5000']
@@ -24,10 +24,10 @@ export function sandboxes({ docker, instance, isolation, network = 'labnet' }: {
   const find = async (attemptId: number) =>
     (await docker.listContainers({ all: true, filters: { label: [`dip.instance=${instance}`, `dip.attempt=${attemptId}`] } }))[0]
 
-  async function run(id: string, cmd: string[], { stdin, timeoutSeconds, workdir }: RunOptions = {}): Promise<RunResult> {
+  async function run(id: string, cmd: string[], { stdin, timeoutSeconds, workdir, env }: RunOptions = {}): Promise<RunResult> {
     const exec = await docker.getContainer(id).exec({
       Cmd: timeoutSeconds ? ['timeout', String(timeoutSeconds), ...cmd] : cmd,
-      AttachStdout: true, AttachStderr: true, AttachStdin: !!stdin, User: 'root', WorkingDir: workdir,
+      AttachStdout: true, AttachStderr: true, AttachStdin: !!stdin, User: 'root', WorkingDir: workdir, Env: env,
     })
     const stream = await exec.start({ hijack: true, stdin: !!stdin })
     const out: Buffer[] = [], err: Buffer[] = []
@@ -109,11 +109,11 @@ export function sandboxes({ docker, instance, isolation, network = 'labnet' }: {
       return c?.State === 'running' ? c.Id : undefined
     },
 
-    /** An interactive shell in /lab with a TTY, for the browser terminal. */
-    async terminal(id: string) {
+    /** An interactive shell in /lab with a TTY, for the browser terminal, with the Attempt's environment. */
+    async terminal(id: string, env: string[] = []) {
       const exec = await docker.getContainer(id).exec({
         Cmd: ['sh', '-c', 'cd /lab 2>/dev/null; exec sh -l'], Tty: true, User: 'root',
-        AttachStdin: true, AttachStdout: true, AttachStderr: true, Env: ['TERM=xterm-256color'],
+        AttachStdin: true, AttachStdout: true, AttachStderr: true, Env: ['TERM=xterm-256color', ...env],
       })
       const stream = await exec.start({ hijack: true, stdin: true, Tty: true })
       return { stream, resize: (cols: number, rows: number) => exec.resize({ w: cols, h: rows }).catch(() => {}) }

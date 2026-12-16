@@ -8,6 +8,13 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./data:/app/data
       - ./tracks:/app/tracks:ro   # Lab content; edit on the host, then restart app
+      # shortcut: Docker creates a missing ~/.aws/sso/cache on the host as root, which breaks `aws configure sso` (README says to chown); fine while the Learner is the only user.
+      - ${HOME}/.aws:/root/.aws:ro   # Terraform Track: your IAM Identity Center profile, read only
+      # Writable, so the SDK can save a refreshed SSO token; read only, it would keep re-refreshing from the stale file (ticket 04).
+      - ${HOME}/.aws/sso/cache:/root/.aws/sso/cache
+    env_file:
+      - path: .env   # AWS_PROFILE and the TFTRACK_ keys; optional for the other Tracks
+        required: false
     depends_on: [hubmirror]
 
   hubmirror:   # Docker Hub pull-through cache for every sandbox; reachable as hubmirror:5000 on labnet

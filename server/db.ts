@@ -32,6 +32,9 @@ const migrations = [
      answered_at text not null,
      seconds integer not null
    )`,
+  // One row, made with the file: AttemptIds are <install id>-<attempt row id>, so a deleted progress file never reuses an old state key or tag.
+  `create table install (id text not null);
+   insert into install (id) values (lower(hex(randomblob(4))))`,
 ]
 
 export function openDb(path: string) {
