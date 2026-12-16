@@ -1,0 +1,30 @@
+Unable to find image 'python:3.12-slim' locally
+3.12-slim: Pulling from library/python
+40748add9f4f: Already exists
+30cf67d7101c: Pulling fs layer
+e3e428093f5e: Pulling fs layer
+286d8c291daa: Pulling fs layer
+286d8c291daa: Download complete
+30cf67d7101c: Download complete
+e3e428093f5e: Download complete
+30cf67d7101c: Pull complete
+e3e428093f5e: Pull complete
+286d8c291daa: Pull complete
+Digest: sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+Status: Downloaded newer image for python:3.12-slim
+
+[notice] A new release of pip is available: 25.0.1 -> 26.3.1
+[notice] To update, run: pip install --upgrade pip
+blinker-1.9.0-py3-none-any.whl
+click-8.5.1-py3-none-any.whl
+flask-3.1.2-py3-none-any.whl
+gunicorn-23.0.0-py3-none-any.whl
+itsdangerous-2.2.0-py3-none-any.whl
+jinja2-3.1.6-py3-none-any.whl
+markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+packaging-26.4-py3-none-any.whl
+psycopg-3.2.10-py3-none-any.whl
+psycopg_binary-3.2.10-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+typing_extensions-4.16.0-py3-none-any.whl
+werkzeug-3.1.9-py3-none-any.whl
+5.3M	wheels

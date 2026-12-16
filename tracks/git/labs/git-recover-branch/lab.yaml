@@ -1,0 +1,11 @@
+id: git-recover-branch
+title: Bring back a deleted branch with its original commits
+track: git
+level: intermediate
+kind: break-and-fix
+exampleApp: false
+editorFiles: []
+hints:
+  - "A deleted branch's commits are still in the repository until garbage collection. git reflog lists every commit HEAD has pointed at, newest first."
+  - "Look for the commit messages of the billing work, or the line checkout: moving from feature/billing to main. The entry just below it is where feature/billing's tip was."
+  - "git branch feature/billing <sha> recreates it. git push -u origin feature/billing puts it back on origin and sets the upstream."

@@ -1,0 +1,12 @@
+id: docker-graceful-shutdown
+title: Fix the slow, lossy shutdown
+track: docker
+level: senior
+kind: break-and-fix
+exampleApp: true
+editorFiles: [Dockerfile]
+hints:
+  - "Time it: time docker stop app. Then docker exec app cat /proc/1/cmdline | tr '\\0' ' '. Which process is PID 1?"
+  - "docker stop sends SIGTERM to PID 1 only, waits 10 s, then sends SIGKILL. PID 1 gets no default signal handlers, and sh installs none."
+  - "CMD gunicorn work:app is shell form: Docker runs /bin/sh -c \"gunicorn work:app\", and this image's sh (dash) keeps itself as PID 1."
+  - "Use the exec form, CMD [\"gunicorn\", \"work:app\"], so gunicorn is PID 1. On SIGTERM it stops taking new requests and lets the ones in flight finish."

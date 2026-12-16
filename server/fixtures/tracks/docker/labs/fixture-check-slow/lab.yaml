@@ -1,0 +1,9 @@
+id: fixture-check-slow
+title: "Fixture: check times out"
+track: docker
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: []
+hints: []
+checkTimeoutSeconds: 1

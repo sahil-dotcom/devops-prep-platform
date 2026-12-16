@@ -1,0 +1,12 @@
+id: git-squash-branch
+title: Turn a messy branch into a reviewable series
+track: git
+level: intermediate
+kind: lab
+exampleApp: false
+editorFiles: []
+hints:
+  - "git log --oneline --stat main..feature/rate-limit shows the seven commits and which files each touches: limiter work is in src/, tests in tests/."
+  - "git switch feature/rate-limit, then git rebase -i main. In the todo list, move the two test commits below the limiter ones, keep pick on the first commit of each group and change the rest to fixup (f). Use reword (r) on the first of each group to set its message."
+  - "The editor is vi: i to insert, Esc, then :wq to save. If a rebase goes wrong, git rebase --abort puts the branch back."
+  - "Another route: git rebase main first, then git reset --soft main, and make the two commits yourself with git add src/ and git add tests/."

@@ -1,0 +1,11 @@
+id: git-revert-pushed
+title: Undo a pushed commit without rewriting history
+track: git
+level: beginner
+kind: break-and-fix
+exampleApp: false
+editorFiles: []
+hints:
+  - "git log --oneline -- config.yaml lists the commits that touched the config. git show <commit> shows what one changed."
+  - "Teammates already pulled main, so rewriting it (reset plus push --force) would break their clones. git revert <commit> adds a new commit that undoes it instead."
+  - "git revert --no-edit <commit>, then git push origin main. origin is the bare repository /srv/origin.git."

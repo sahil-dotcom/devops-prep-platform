@@ -1,0 +1,11 @@
+id: git-cherry-pick-hotfix
+title: Backport one fix to a release branch
+track: git
+level: intermediate
+kind: lab
+exampleApp: false
+editorFiles: []
+hints:
+  - "git log --oneline --grep=refund main finds the fix. git show <commit> --stat confirms it touches only refund.py."
+  - "Merging main into release/2.4 would bring all 30 commits. git cherry-pick copies one commit's change onto the branch you are on."
+  - "git switch release/2.4, git cherry-pick -x <fix>, then git push origin release/2.4. -x adds a (cherry picked from commit ...) line, so the backport can be traced."

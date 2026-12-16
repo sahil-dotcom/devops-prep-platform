@@ -1,0 +1,14 @@
+title: Git
+# Content order within each Level. Ids of Labs not written yet are ignored.
+labs:
+  - git-first-repo
+  - git-merge-conflict
+  - git-revert-pushed
+  - git-recover-branch
+  - git-squash-branch
+  - git-cherry-pick-hotfix
+  - git-bisect-regression
+  - git-revert-merge-and-remerge
+  - git-purge-secret
+  - git-ssh-signed-commit
+  - git-commit-msg-hook

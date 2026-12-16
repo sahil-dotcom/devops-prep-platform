@@ -1,0 +1,7 @@
+id: st-bad-schema
+title: "Self-test fixture: st-bad-schema"
+track: docker
+kind: lab
+exampleApp: false
+editorFiles: [answer.txt]
+hints: []

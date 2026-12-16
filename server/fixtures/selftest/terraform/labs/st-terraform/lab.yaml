@@ -1,0 +1,9 @@
+id: st-terraform
+title: "Fixture: the Terraform sandbox has its tools and inits the pinned providers offline"
+track: terraform
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: [main.tf]
+hints: [Create a file named solved]
+setupTimeoutSeconds: 300

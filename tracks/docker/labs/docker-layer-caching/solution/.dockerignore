@@ -1,0 +1,3 @@
+# Paths here are left out of the build context. One pattern per line.
+.git
+**/__pycache__

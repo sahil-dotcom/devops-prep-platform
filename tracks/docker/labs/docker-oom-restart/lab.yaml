@@ -1,0 +1,12 @@
+id: docker-oom-restart
+title: Fix the workers that keep getting killed
+track: docker
+level: senior
+kind: break-and-fix
+exampleApp: true
+editorFiles: [compose.yaml]
+hints:
+  - "docker compose logs app: what does the gunicorn master keep reporting? Then docker inspect -f '{{.State.OOMKilled}}' lab-app-1."
+  - "The container stays up because the kernel kills the biggest process in the memory cgroup, a worker, not PID 1. The master just boots a new one, and it gets killed too."
+  - "docker stats lab-app-1 shows usage against the 128 MB limit. Try WEB_CONCURRENCY at 1 and watch: how much does each worker add?"
+  - "Size the worker count to the memory, not the cores. Each worker here is about 40 MB, so two fit in 128 MB. Or raise mem_limit, with a comment that says why."

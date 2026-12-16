@@ -1,0 +1,42 @@
+{
+  "name": "devops-interview-prep",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev:server": "node --watch server/main.ts",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "node server/main.ts",
+    "test": "LOG_LEVEL=silent node --test \"server/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "selftest": "node server/selftest.ts"
+  },
+  "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "@fastify/websocket": "^11.3.8",
+    "ajv": "^8.20.0",
+    "dockerode": "^5.0.1",
+    "fastify": "^5.12.9",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@monaco-editor/react": "^4.7.0",
+    "@types/dockerode": "^4.0.2",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.3.1",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "monaco-editor": "^0.54.0",
+    "monaco-yaml": "^5.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

@@ -1,0 +1,18 @@
+== mode: sysbox
+cold start to docker info: 7.6s
+idle RAM: 17.92MiB 
+peak RAM during setup+multi-stage build (cold mirror?): setup: seeded /lab
+{"criterion":"builds","pass":true}
+{"criterion":"image under 30 MB","pass":true,"message":"15542241 bytes"}
+{"criterion":"prints greeting","pass":true}
+150MiB 
+  took 78.9s
+reset (rm + volume rm + start): 11.6s
+peak RAM, second run (warm mirror): setup: seeded /lab
+{"criterion":"builds","pass":true}
+{"criterion":"image under 30 MB","pass":true,"message":"15542245 bytes"}
+{"criterion":"prints greeting","pass":true}
+149.8MiB 
+  took 72.9s
+host free: 4.7Gi available
+EOF

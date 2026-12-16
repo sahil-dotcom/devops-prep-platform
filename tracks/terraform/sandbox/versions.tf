@@ -1,0 +1,7 @@
+# The provider versions every Terraform Lab pins. Change them here and in each Lab's .terraform.lock.hcl together.
+terraform {
+  required_providers {
+    aws    = { source = "hashicorp/aws", version = "6.75.0" }
+    random = { source = "hashicorp/random", version = "3.9.1" }
+  }
+}

@@ -1,0 +1,13 @@
+id: docker-fix-crash
+title: Fix the crashing container
+track: docker
+level: beginner
+kind: break-and-fix
+exampleApp: true
+editorFiles: [Dockerfile, run.sh]
+hints:
+  - "Start with docker ps -a and docker logs app: what does the app say before it exits?"
+  - "The app reads its database from DATABASE_URL. Postgres is the container db on appnet, user postgres, password pw: add -e DATABASE_URL=postgresql://postgres:pw@db/postgres to docker run in run.sh."
+  - "Running but not reachable? Read the Listening at line in docker logs app. 127.0.0.1 inside a container is the container itself, so a published port cannot reach it."
+  - "Set PORT=8000, with ENV in the Dockerfile or -e in run.sh, so gunicorn binds 0.0.0.0:8000. Then sh run.sh again."
+setupTimeoutSeconds: 300

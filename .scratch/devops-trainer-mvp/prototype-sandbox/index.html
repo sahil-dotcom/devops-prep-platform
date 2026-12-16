@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE: Lab sandbox terminal</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5/css/xterm.css">
+<style>
+  body { font: 14px system-ui; margin: 0; display: grid; grid-template-rows: auto 1fr auto; height: 100vh; background: #111; color: #ddd; }
+  header, footer { padding: 8px 12px; display: flex; gap: 12px; align-items: center; }
+  #term { padding: 4px; min-height: 0; }
+  pre { margin: 0; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <strong>PROTOTYPE</strong> Lab: shrink the image below 30 MB (edit /lab/Dockerfile)
+  <button id="check">Check</button><button id="reset">Reset</button>
+  <span id="state"></span>
+</header>
+<div id="term"></div>
+<footer><pre id="out">Results appear here.</pre></footer>
+<script type="module">
+import { Terminal } from 'https://cdn.jsdelivr.net/npm/@xterm/xterm@5/+esm';
+import { FitAddon } from 'https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0/+esm';
+const term = new Terminal({ convertEol: false }); const fit = new FitAddon();
+term.loadAddon(fit); term.open(document.getElementById('term')); fit.fit();
+const out = document.getElementById('out');
+let ws;
+function connect() {
+  term.write('\r\n[connecting, cold start can take a while]\r\n');
+  ws = new WebSocket(`ws://${location.host}`); ws.binaryType = 'arraybuffer';
+  ws.onopen = () => ws.send('\x01' + JSON.stringify({ cols: term.cols, rows: term.rows }));
+  ws.onmessage = e => term.write(new Uint8Array(e.data));
+  ws.onclose = () => term.write('\r\n[disconnected]\r\n');
+}
+term.onData(d => ws?.readyState === 1 && ws.send(new TextEncoder().encode(d)));
+addEventListener('resize', () => { fit.fit(); ws?.readyState === 1 && ws.send('\x01' + JSON.stringify({ cols: term.cols, rows: term.rows })); });
+async function post(path) { out.textContent = `${path}...`; const r = await fetch(path, { method: 'POST' }); out.textContent = JSON.stringify(await r.json(), null, 1); }
+document.getElementById('check').onclick = () => post('/check');
+document.getElementById('reset').onclick = async () => { ws?.close(); await post('/reset'); term.reset(); connect(); };
+setInterval(async () => { try { const s = await (await fetch('/state')).json(); document.getElementById('state').textContent = `${s.mode} | sandbox RAM ${s.memMiB} MiB`; } catch {} }, 2000);
+connect();
+</script>
+</body>
+</html>

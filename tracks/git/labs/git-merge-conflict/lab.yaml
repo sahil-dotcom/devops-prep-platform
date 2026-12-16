@@ -1,0 +1,11 @@
+id: git-merge-conflict
+title: Finish a merge that stopped on a conflict
+track: git
+level: beginner
+kind: break-and-fix
+exampleApp: false
+editorFiles: [nginx.conf]
+hints:
+  - "git status says what state you are in: You have unmerged paths, with nginx.conf under both modified."
+  - "Between <<<<<<< HEAD and ======= is main's version; between ======= and >>>>>>> feature/rate-limit is the feature's. Keep main's new port and the feature's limit_req line, and delete all three marker lines."
+  - "git add nginx.conf marks it resolved. git commit (or git merge --continue) then makes the merge commit. Do not use git merge --abort: that throws the merge away."

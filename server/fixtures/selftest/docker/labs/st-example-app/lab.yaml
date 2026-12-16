@@ -1,0 +1,10 @@
+id: st-example-app
+title: "Fixture: the Example App builds offline and serves items from Postgres"
+track: docker
+level: beginner
+kind: lab
+exampleApp: true
+editorFiles: [Dockerfile]
+hints: [Install from app/wheels with pip --no-index]
+setupTimeoutSeconds: 300
+checkTimeoutSeconds: 300

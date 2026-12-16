@@ -1,0 +1,8 @@
+id: fixture-check-silent
+title: "Fixture: check prints nothing"
+track: docker
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: []
+hints: []

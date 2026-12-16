@@ -1,0 +1,12 @@
+id: git-first-repo
+title: Start a repository the right way
+track: git
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: [.gitignore]
+hints:
+  - "git init -b main makes the repository with main as its first branch. Plain git init may call it master."
+  - "git config user.name and git config user.email, without --global, write to .git/config: this repository only."
+  - "Put the ignore rules in .gitignore before the first git add, for example *.log and build/. git check-ignore -v app.log shows which rule matches."
+  - "Commit .gitignore on its own, then git add . and commit the code. git status should then print nothing to commit, working tree clean."

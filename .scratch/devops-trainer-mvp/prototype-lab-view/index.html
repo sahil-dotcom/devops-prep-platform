@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<!--
+  PROTOTYPE, throwaway. Three Lab view layouts, switchable via ?variant=A|B|C and ?state=<state>.
+  The question: how should the Lab view lay out one Attempt? Fake data, no backend.
+  The terminal is a real xterm.js with canned output; the editor is a plain textarea stand-in for Monaco.
+  Run: python3 -m http.server 4000 -d .scratch/devops-trainer-mvp/prototype-lab-view
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PROTOTYPE: Lab view layouts</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css">
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js"></script>
+<style>
+  :root { color-scheme: dark; --bg:#14161a; --panel:#1c1f25; --line:#2c313a; --fg:#d8dce3; --dim:#8a93a2; --ok:#4cc38a; --bad:#f2555a; --warn:#e5b84a; --acc:#6aa7ff; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui, sans-serif; }
+  #app { height:100vh; }
+  h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:0 0 6px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
+  button { font:inherit; background:#2a2f38; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 12px; cursor:pointer; }
+  button.primary { background:var(--acc); color:#0b1220; border-color:var(--acc); font-weight:600; }
+  button.danger { color:var(--bad); }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; min-height:0; min-width:0; overflow:auto; }
+  .pad { padding:12px; }
+  .editor { display:grid; grid-template-rows:auto 1fr; min-height:0; }
+  .tabs { display:flex; gap:2px; border-bottom:1px solid var(--line); }
+  .tabs button { border:0; border-radius:0; background:transparent; color:var(--dim); padding:6px 12px; }
+  .tabs button[aria-selected=true] { color:var(--fg); box-shadow: inset 0 -2px var(--acc); }
+  textarea.code { width:100%; height:100%; resize:none; border:0; background:#111317; color:var(--fg); font:13px/1.5 ui-monospace, monospace; padding:10px; tab-size:2; }
+  .term { background:#000; padding:4px; min-height:0; overflow:hidden; }
+  .results ul { list-style:none; margin:0; padding:0; } .results li { padding:4px 0; border-bottom:1px solid var(--line); }
+  .pass::before { content:"✔ "; color:var(--ok); } .fail::before { content:"✘ "; color:var(--bad); } .lint::before { content:"⚠ "; color:var(--warn); }
+  .muted { color:var(--dim); }
+  .banner { padding:10px 14px; border-radius:8px; font-weight:600; }
+  .banner.ok { background:#163626; color:var(--ok); } .banner.bad { background:#3a1a1c; color:var(--bad); } .banner.info { background:#1a2a44; color:var(--acc); }
+  details summary { cursor:pointer; color:var(--dim); }
+  pre { margin:0; white-space:pre-wrap; font:12px/1.5 ui-monospace, monospace; }
+  .diff { display:grid; grid-template-columns:1fr 1fr; gap:8px; min-height:0; }
+  .diff pre { background:#111317; padding:8px; border-radius:6px; overflow:auto; }
+  .diff mark { background:#3a2a10; color:inherit; } .diff mark.add { background:#123222; }
+  .actions { display:flex; gap:8px; align-items:center; }
+  .spinner { display:inline-block; width:12px; height:12px; border:2px solid var(--dim); border-top-color:transparent; border-radius:50%; animation:spin 1s linear infinite; vertical-align:-2px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .lab-md p, .lab-md ul { margin:0 0 8px; } .lab-md code { background:#262a31; padding:0 4px; border-radius:4px; }
+
+  /* Variant A: IDE. Instructions left, editor over terminal centre, results bottom-right. */
+  .A { display:grid; height:100%; gap:6px; padding:6px 6px 56px; grid-template: "top top top" auto "ins ed res" 1fr "ins term res" 1fr / minmax(240px, 26%) 1fr minmax(240px, 24%); }
+
+  /* Variant B: terminal-first. Huge terminal; a slim checklist rail on the right; instructions and editor as a drawer. */
+  .B { display:grid; height:100%; gap:6px; padding:6px 6px 56px; grid-template: "top rail" auto "stage rail" 1fr / 1fr 300px; }
+  .B .stage { display:grid; grid-template-rows:auto 1fr; min-height:0; }
+
+  /* Variant C: guided page. One scrolling document: step 1 read, step 2 edit, step 3 try in the terminal, step 4 check. Sticky action bar. */
+  .C { height:100%; overflow:auto; padding:0 0 64px; }
+  .C main { max-width:980px; margin:0 auto; padding:0 16px; display:grid; gap:14px; }
+  .C .sticky { position:sticky; top:0; z-index:2; background:var(--bg); border-bottom:1px solid var(--line); padding:10px 16px; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .C section > h2 { margin-top:6px; }
+  .C .step { counter-increment: step; } .C .step > h2::before { content: counter(step) ". "; }
+  .C .ed-box { height:280px; } .C .term-box { height:260px; }
+
+  .top { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:4px 6px; }
+  .crumbs { color:var(--dim); font-size:12px; }
+
+  /* Prototype switcher: visibly not part of the design. */
+  #switcher { position:fixed; bottom:10px; left:50%; translate:-50% 0; z-index:10; display:flex; gap:8px; align-items:center; background:#fff; color:#000; border-radius:999px; padding:6px 10px; box-shadow:0 4px 20px #0008; font:12px system-ui; }
+  #switcher button { background:#eee; color:#000; border:0; padding:3px 9px; border-radius:999px; }
+  #switcher select { font:inherit; }
+  #switcher b { min-width:150px; text-align:center; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<dialog id="giveup" closedby="any">
+  <form method="dialog">
+    <h1>Give up this Attempt?</h1>
+    <p>You'll see the solution and the check. You can start a new Attempt afterwards.</p>
+    <div class="actions"><button value="cancel">Keep trying</button><button class="danger" value="confirm">Give up</button></div>
+  </form>
+</dialog>
+
+<nav id="switcher" aria-label="Prototype switcher">
+  <button type="button" id="prev" aria-label="Previous variant">←</button>
+  <b id="label"></b>
+  <button type="button" id="next" aria-label="Next variant">→</button>
+  <label>state <select id="state"></select></label>
+</nav>
+
+<script>
+const VARIANTS = { A: 'IDE: three columns', B: 'Terminal-first + checklist rail', C: 'Guided page, top to bottom' };
+const STATES = { starting: 'Starting', 'setup-failed': 'Starting: setup failed', active: 'Active', 'check-failed': 'Active: check failed', passed: 'Passed', 'gave-up': 'Gave up' };
+
+const LAB = {
+  track: 'Docker', level: 'Intermediate', title: 'Shrink the image below 30 MB', attempt: 2, resets: 1, hintsTotal: 2,
+  md: `<p>The service in <code>/lab</code> builds, but its image is over 400 MB and fails the size budget.</p>
+       <ul><li>Get the image under <b>30 MB</b>.</li><li>It must still print <code>hello from the lab</code>.</li></ul>
+       <p class="muted">Edit the Dockerfile here or with <code>vi</code> in the terminal. Both edit the same file.</p>`,
+  hints: ['Which stage actually needs the Go toolchain?', 'COPY --from=&lt;stage&gt; copies files between stages.'],
+  files: {
+    Dockerfile: 'FROM golang:latest\nWORKDIR /src\nCOPY . .\nRUN go build -o /app .\nCMD ["/app"]\n',
+    'main.go': 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("hello from the lab") }\n',
+  },
+  solution: 'FROM golang:1.23-alpine AS build\nWORKDIR /src\nCOPY . .\nRUN CGO_ENABLED=0 go build -o /app .\n\nFROM alpine:3.20\nCOPY --from=build /app /app\nCMD ["/app"]\n',
+  lint: [{ file: 'Dockerfile', line: 1, rule: 'DL3007', msg: 'Using latest is prone to errors. Pin the version explicitly.' }],
+};
+const RESULTS = {
+  'check-failed': [{ title: 'builds', pass: true }, { title: 'image under 30 MB', pass: false, message: '412 MB' }, { title: 'prints greeting', pass: true }],
+  passed: [{ title: 'builds', pass: true }, { title: 'image under 30 MB', pass: true, message: '15.5 MB' }, { title: 'prints greeting', pass: true }],
+};
+const SETUP_LOG = 'setup: seeding /lab\nERROR: failed to resolve golang:latest: dial tcp hubmirror:5000: connect: connection refused\nsetup.sh exited with code 1';
+
+const params = new URLSearchParams(location.search);
+let variant = VARIANTS[params.get('variant')] ? params.get('variant') : 'A';
+let state = STATES[params.get('state')] ? params.get('state') : 'active';
+let hintsShown = 0, term, termResize;
+
+// ---------- small shared pieces (layout stays per variant) ----------
+const isLive = () => ['active', 'check-failed', 'passed'].includes(state);
+const header = () => `<div class="crumbs">${LAB.track} › ${LAB.level} › Lab</div><h1>${LAB.title}</h1>`;
+const meta = () => `<span class="muted">Attempt ${LAB.attempt} · ${LAB.resets} reset · ${hintsShown}/${LAB.hintsTotal} hints · 12 min</span>`;
+const actions = () => {
+  if (state === 'starting') return `<span><span class="spinner"></span> Starting sandbox and running setup…</span>`;
+  if (state === 'setup-failed') return `<button class="primary" data-act="retry">Retry setup</button>`;
+  if (state === 'passed') return `<button data-act="reset">Reset</button><a href="#" class="muted">Next up: Layer caching →</a>`;
+  if (state === 'gave-up') return `<button class="primary" data-act="new">Start a new Attempt</button>`;
+  return `<button data-act="reset">Reset</button><button class="danger" data-act="giveup">Give up</button><button class="primary" data-act="check">Check</button>`;
+};
+const statusBanner = () => ({
+  starting: `<div class="banner info"><span class="spinner"></span> Starting: about 8 s</div>`,
+  'setup-failed': `<div class="banner bad">Setup failed. This is a Lab problem, not yours, and it doesn't count.</div>`,
+  passed: `<div class="banner ok">Passed. Every criterion met.</div>`,
+  'gave-up': `<div class="banner bad">You gave up this Attempt. The solution is beside your file.</div>`,
+}[state] || '');
+const resultsList = () => {
+  if (state === 'setup-failed') return `<details open><summary>Setup log</summary><pre>${SETUP_LOG}</pre></details>`;
+  if (state === 'starting') return `<p class="muted">Results appear after Check.</p>`;
+  const crit = RESULTS[state] || RESULTS[state === 'gave-up' ? 'check-failed' : ''];
+  const lint = state === 'passed' ? [] : LAB.lint;
+  return `<ul>${lint.map(l => `<li class="lint">${l.file}:${l.line} ${l.rule} <span class="muted">${l.msg}</span></li>`).join('')}
+    ${crit ? crit.map(c => `<li class="${c.pass ? 'pass' : 'fail'}">${c.title}${c.message ? ` <span class="muted">${c.message}</span>` : ''}</li>`).join('') : `<li class="muted">Not checked yet.</li>`}</ul>
+    ${crit ? `<details><summary>Check log (stderr)</summary><pre>#1 [internal] load build definition from Dockerfile\n#2 [build 1/4] FROM golang:1.23-alpine\n…</pre></details>` : ''}`;
+};
+const hints = () => `<div class="hints">${LAB.hints.slice(0, hintsShown).map((h, i) => `<p>💡 ${i + 1}. ${h}</p>`).join('')}
+  ${hintsShown < LAB.hints.length && isLive() && state !== 'passed' ? `<button data-act="hint">Show hint ${hintsShown + 1} of ${LAB.hints.length}</button>` : ''}</div>`;
+const editor = (cls = '') => {
+  if (state === 'gave-up') return `<div class="panel pad ${cls}"><h2>Your Dockerfile vs the solution</h2><div class="diff">
+      <pre>${esc(LAB.files.Dockerfile).replace('FROM golang:latest', '<mark>FROM golang:latest</mark>')}</pre>
+      <pre>${esc(LAB.solution).replace(/(FROM .*AS build|FROM alpine:3.20|COPY --from=build \/app \/app)/g, '<mark class="add">$1</mark>')}</pre></div></div>`;
+  return `<div class="panel editor ${cls}"><div class="tabs" role="tablist">${Object.keys(LAB.files).map((f, i) => `<button role="tab" aria-selected="${i === 0}" data-file="${f}">${f}</button>`).join('')}</div>
+    <textarea class="code" spellcheck="false" aria-label="Editor" ${isLive() ? '' : 'disabled'}>${esc(LAB.files.Dockerfile)}</textarea></div>`;
+};
+const terminal = (cls = '') => `<div class="panel term ${cls}" id="term" aria-label="Terminal"></div>`;
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+// ---------- variants: each owns its layout ----------
+function VariantA() {
+  return `<div class="A">
+    <header class="top" style="grid-area:top"><div>${header()}</div><div class="actions">${meta()} ${actions()}</div></header>
+    <aside class="panel pad lab-md" style="grid-area:ins"><h2>Instructions</h2>${LAB.md}${statusBanner()}<h2 style="margin-top:12px">Hints</h2>${hints()}</aside>
+    ${editor().replace('class="panel', 'style="grid-area:ed" class="panel')}
+    ${terminal().replace('class="panel', 'style="grid-area:term" class="panel')}
+    <aside class="panel pad results" style="grid-area:res"><h2>Results</h2>${resultsList()}</aside>
+  </div>`;
+}
+function VariantB() {
+  return `<div class="B">
+    <header class="top" style="grid-area:top"><div>${header()}</div><div class="actions">${meta()}</div></header>
+    <main class="stage" style="grid-area:stage">
+      <details class="panel pad lab-md" ${state === 'gave-up' ? 'open' : ''} style="margin-bottom:6px"><summary>Instructions and editor (the terminal is the main way in)</summary>${LAB.md}<div style="height:220px;display:grid">${editor()}</div></details>
+      ${terminal()}
+    </main>
+    <aside class="panel pad results" style="grid-area:rail;display:grid;align-content:start;gap:12px">
+      ${statusBanner()}
+      <div><h2>Checklist</h2>${resultsList()}</div>
+      <div><h2>Hints</h2>${hints()}</div>
+      <div class="actions" style="flex-wrap:wrap">${actions()}</div>
+    </aside>
+  </div>`;
+}
+function VariantC() {
+  return `<div class="C">
+    <div class="sticky"><div>${header()} ${meta()}</div><div class="actions">${actions()}</div></div>
+    <main>
+      ${statusBanner()}
+      <section class="step lab-md"><h2>Read the brief</h2>${LAB.md}</section>
+      <section class="step"><h2>Edit the files</h2><div class="${state === 'gave-up' ? '' : 'ed-box'}" style="display:grid">${editor()}</div></section>
+      <section class="step"><h2>Try it in the terminal</h2><div class="term-box" style="display:grid">${terminal()}</div></section>
+      <section class="step results panel pad"><h2>Check</h2>${resultsList()}</section>
+      <section class="panel pad"><h2>Stuck?</h2>${hints()}</section>
+    </main>
+  </div>`;
+}
+
+// ---------- terminal with canned output ----------
+function mountTerminal() {
+  term?.dispose(); removeEventListener('resize', termResize);
+  const el = document.getElementById('term'); if (!el) return;
+  term = new Terminal({ fontSize: 13, theme: { background: '#000' }, convertEol: true });
+  const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(el);
+  termResize = () => fit.fit(); addEventListener('resize', termResize); requestAnimationFrame(() => fit.fit());
+  const p = '\x1b[32mlab\x1b[0m:/lab# ';
+  const lines = {
+    starting: ['\x1b[90m[starting sandbox…]\x1b[0m'],
+    'setup-failed': ['\x1b[90m[sandbox up, setup failed: see the log]\x1b[0m'],
+    active: [p + 'docker images', 'REPOSITORY   TAG       SIZE', 'lab          latest    412MB', p],
+    'check-failed': [p + 'docker build -t lab .', '\x1b[90m… 6 steps …\x1b[0m', ' => exporting to image  412MB', p],
+    passed: [p + 'docker images lab', 'REPOSITORY   TAG       SIZE', 'lab          latest    15.5MB', p + 'docker run --rm lab', 'hello from the lab', p],
+    'gave-up': ['\x1b[90m[Attempt ended. The sandbox stays so you can compare.]\x1b[0m', p],
+  }[state];
+  term.write(lines.join('\r\n'));
+  term.onData(d => term.write(d === '\r' ? '\r\n' + p : d));
+}
+
+// ---------- wiring ----------
+function render() {
+  document.getElementById('app').innerHTML = { A: VariantA, B: VariantB, C: VariantC }[variant]();
+  document.getElementById('label').textContent = `${variant} (${VARIANTS[variant]})`;
+  document.getElementById('state').value = state;
+  mountTerminal();
+}
+function go(v, s) {
+  variant = v ?? variant; state = s ?? state;
+  const q = new URLSearchParams({ variant, state }); history.replaceState(null, '', '?' + q);
+  render();
+}
+const keys = Object.keys(VARIANTS);
+const step = d => go(keys[(keys.indexOf(variant) + d + keys.length) % keys.length]);
+document.getElementById('prev').onclick = () => step(-1);
+document.getElementById('next').onclick = () => step(1);
+const sel = document.getElementById('state');
+sel.innerHTML = Object.entries(STATES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+sel.onchange = () => go(null, sel.value);
+addEventListener('keydown', e => {
+  if (e.target.closest('input, textarea, select, [contenteditable], .xterm')) return;
+  if (e.key === 'ArrowLeft') step(-1); if (e.key === 'ArrowRight') step(1);
+});
+// Buttons act on the fake state machine so the flow can be clicked through.
+document.addEventListener('click', e => {
+  const f = e.target.closest('[data-file]')?.dataset.file;
+  if (f) { e.target.closest('.editor').querySelector('textarea').value = LAB.files[f];
+    e.target.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', b.dataset.file === f)); }
+  const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
+  if (act === 'hint') { hintsShown++; render(); }
+  if (act === 'check') go(null, state === 'check-failed' ? 'passed' : 'check-failed');
+  if (act === 'reset' || act === 'retry' || act === 'new') { go(null, 'starting'); setTimeout(() => go(null, 'active'), 1500); }
+  if (act === 'giveup') { const d = document.getElementById('giveup'); d.showModal(); d.onclose = () => d.returnValue === 'confirm' && go(null, 'gave-up'); }
+});
+render();
+</script>
+</body>
+</html>

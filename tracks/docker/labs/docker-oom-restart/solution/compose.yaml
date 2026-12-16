@@ -1,0 +1,13 @@
+services:
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://unused/db
+      # Sized to the memory limit, not the cores: each worker is about 40 MB (the 16 MB cache plus Python and Flask),
+      # and the master about 20 MB. Two workers fit in 128 MB with headroom; three do not.
+      WEB_CONCURRENCY: "2"
+    ports:
+      - "8000:8000"
+    mem_limit: 128m
+    memswap_limit: 128m
+    restart: unless-stopped

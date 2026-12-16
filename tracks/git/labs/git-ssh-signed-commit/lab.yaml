@@ -1,0 +1,12 @@
+id: git-ssh-signed-commit
+title: Sign a release commit with an SSH key and make it verifiable
+track: git
+level: senior
+kind: lab
+exampleApp: false
+editorFiles: [allowed_signers]
+hints:
+  - "Three settings in this repository: git config gpg.format ssh, git config user.signingkey /root/.ssh/release_ed25519.pub, and git config gpg.ssh.allowedSignersFile /lab/allowed_signers."
+  - "Each line of allowed_signers is a principal, then the public key: release@example.com ssh-ed25519 AAAA... Copy the key from /root/.ssh/release_ed25519.pub."
+  - "On release/2.4, git commit --amend --no-edit -S re-signs the tip with the same content and parent. git log --show-signature -1 should say Good git signature."
+  - "git tag -s v2.4.1 -m 'Release 2.4.1' makes a signed annotated tag. git verify-commit and git verify-tag check both."

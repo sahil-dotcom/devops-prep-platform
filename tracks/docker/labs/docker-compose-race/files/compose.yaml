@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: pw
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  app:
+    build: .
+    # Create the items table, then serve. The first step exits if Postgres does not answer.
+    command: ["sh", "-c", "python -c 'import app; app.db().close()' && exec gunicorn app:app"]
+    environment:
+      DATABASE_URL: postgresql://postgres:pw@db/postgres
+    ports:
+      - "8000:8000"
+    restart: on-failure
+    depends_on:
+      - db
+
+volumes:
+  pgdata:

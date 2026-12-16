@@ -1,0 +1,8 @@
+id: st-untouched-passes
+title: "Self-test fixture: st-untouched-passes"
+track: docker
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: [answer.txt]
+hints: []

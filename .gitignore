@@ -1,0 +1,7 @@
+node_modules/
+dist/
+data/
+.env
+tracks/terraform/bootstrap/.terraform/
+tracks/terraform/bootstrap/terraform.tfstate*
+tracks/terraform/bootstrap/terraform.tfvars

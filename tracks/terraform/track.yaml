@@ -1,0 +1,15 @@
+title: Terraform
+# Content order within each Level, from the Terraform Track spec. Ids of Labs not written yet are ignored.
+labs:
+  - tf-first-bucket
+  - tf-fix-validate
+  - tf-provider-pinning
+  - tf-import-bucket
+  - tf-count-to-for-each
+  - tf-drift
+  - tf-remote-backend
+  - tf-removed-handoff
+  - tf-lifecycle-protect
+  - tf-stale-lock
+  - tf-secret-leak
+  - tf-write-a-test

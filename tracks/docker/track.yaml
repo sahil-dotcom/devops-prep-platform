@@ -1,0 +1,12 @@
+title: Docker
+# Content order within each Level, from the syllabus. Ids of Labs not written yet are ignored.
+labs:
+  - docker-first-dockerfile
+  - docker-app-and-db
+  - docker-fix-crash
+  - docker-layer-caching
+  - docker-shrink-image
+  - docker-compose-race
+  - docker-harden-image
+  - docker-graceful-shutdown
+  - docker-oom-restart

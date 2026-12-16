@@ -1,0 +1,9 @@
+id: fixture-setup-slow
+title: "Fixture: setup times out"
+track: docker
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: []
+hints: []
+setupTimeoutSeconds: 1

@@ -1,0 +1,14 @@
+id: git-purge-secret
+title: Remove a leaked key from all history
+track: git
+level: senior
+kind: break-and-fix
+exampleApp: false
+editorFiles: []
+setupTimeoutSeconds: 180
+checkTimeoutSeconds: 180
+hints:
+  - "git log --all -S wJalrXUtnFEMI --oneline shows the commits that add or remove the key. A new commit that deletes the line is not enough: every older commit still has it."
+  - "git filter-branch --tree-filter \"sed -i 's#wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY#REDACTED#' config/settings.yaml\" --tag-name-filter cat -- --all rewrites every branch and tag. Set FILTER_BRANCH_SQUELCH_WARNING=1 to skip its warning pause."
+  - "The old commits are still in .git: filter-branch keeps backups under refs/original, and the reflog points at them too. Delete refs/original/*, then git reflog expire --expire=now --all and git gc --prune=now."
+  - "git push --force origin 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*' replaces origin's refs. Old objects stay in origin until it is cleaned too: git -C /srv/origin.git gc --prune=now."

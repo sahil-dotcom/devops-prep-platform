@@ -1,0 +1,10 @@
+services:
+  db:
+    image: postgres:16
+    environment: {POSTGRES_PASSWORD: pw}
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "postgres"], interval: 2s, retries: 30}
+  app:
+    build: .
+    environment: {DATABASE_URL: "postgresql://postgres:pw@db/postgres", PORT: "8000"}
+    ports: ["8000:8000"]
+    depends_on: {db: {condition: service_healthy}}

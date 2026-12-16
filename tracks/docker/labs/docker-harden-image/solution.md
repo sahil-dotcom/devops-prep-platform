@@ -1,0 +1,7 @@
+Three separate problems, each one a common review finding.
+
+1. **Size.** `python:3.12` ships compilers, headers and a full Debian userland for building packages. The app installs prebuilt wheels, so `python:3.12-slim`, the same Python, is enough. `--no-cache-dir` keeps pip's download cache out of the layer, and removing the wheels in the same `RUN` keeps them out too. A file deleted in a later step still sits in the earlier layer.
+2. **Root.** `useradd --system --uid 10001` and `USER 10001` before `CMD`. A numeric uid lets Kubernetes' `runAsNonRoot` verify it without reading `/etc/passwd`. If someone breaks into the app, they get an unprivileged user, not root in a container one kernel bug away from the host.
+3. **The token.** It leaked twice. `ARG INDEX_TOKEN` puts the value into the history entry of every `RUN` after it (`docker history --no-trunc` shows `|1 INDEX_TOKEN=tok_…`), and `COPY . .` copied `index-token.txt` into a layer. Deleting the file later would not have helped, because layers are additive. `RUN --mount=type=secret,id=index_token,env=INDEX_TOKEN` hands the token to that one step only. It is never written to a layer, and the history shows only the instruction. `COPY` only the files the image needs, so nothing else gets in by accident.
+
+**Proving the image is clean:** `docker history --no-trunc` for build arguments, then `docker save` and search every layer and the config for the token, which is what this check does. Better still, rotate the token, because anything that was ever pushed has to be assumed leaked.

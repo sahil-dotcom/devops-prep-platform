@@ -1,0 +1,12 @@
+id: git-bisect-regression
+title: Find the commit that broke the test
+track: git
+level: intermediate
+kind: lab
+exampleApp: false
+editorFiles: [answer.txt]
+hints:
+  - "git bisect start main v1.0 marks main bad and v1.0 good. Git then checks out a commit halfway between: run sh test.sh and answer git bisect good or git bisect bad."
+  - "When test.sh exits 125 the commit does not build, so it cannot be tested: answer git bisect skip."
+  - "git bisect run sh test.sh does the loop for you: exit 0 is good, 125 is skip, 1 to 127 is bad. It ends by printing <sha> is the first bad commit."
+  - "Paste the hash into answer.txt, then git bisect reset to go back to main."

@@ -1,0 +1,2 @@
+#!/bin/sh
+# commit-msg hook: $1 is the path of the file holding the commit message.

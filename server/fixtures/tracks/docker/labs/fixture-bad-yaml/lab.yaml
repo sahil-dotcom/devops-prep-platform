@@ -1,0 +1,3 @@
+id: fixture-bad-yaml
+title: "Missing level and kind"
+track: docker

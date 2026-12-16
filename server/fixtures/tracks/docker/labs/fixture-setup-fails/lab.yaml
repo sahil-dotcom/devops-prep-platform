@@ -1,0 +1,8 @@
+id: fixture-setup-fails
+title: "Fixture: setup fails"
+track: docker
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: [hello.txt]
+hints: [Look at hello.txt]

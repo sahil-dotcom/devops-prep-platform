@@ -1,0 +1,246 @@
+import { join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import type { Db } from './db.ts'
+import { exampleAppDir, type Lab } from './content.ts'
+import type { Isolation, Sandboxes } from './sandbox.ts'
+import { Ajv } from 'ajv'
+
+export type AttemptState = 'Starting' | 'Active' | 'Passed' | 'Gave up'
+type Row = { id: number; lab_id: string; state: AttemptState; reset_count: number; reset_at: string | null; hints_used: number; active_seconds: number; number: number }
+export type AttemptView = {
+  id: number; labId: string; state: AttemptState; isolation: Isolation
+  /** 1 for the Lab's first Attempt, 2 for the next, and so on. */
+  number: number; resetCount: number; activeSeconds: number
+  /** The hints revealed so far, in lab.yaml order. */
+  hints: string[]
+  setupFailed?: boolean; setupLog?: string
+  /** False when a Passed or Gave up Attempt's sandbox is gone (after leaving or a restart). */
+  sandbox?: boolean
+}
+export type SolutionView = { notes: string; check: string; files: { path: string; mine: string; solution: string }[] }
+
+/** The shared result shape: one per check criterion (and, later, per linter finding). */
+export type Result = { id: string; title: string; pass: boolean; message?: string; file?: string; line?: number; column?: number }
+export type CheckView = { attempt: AttemptView; results: Result[]; checkError?: string; log: string }
+
+const isResult = new Ajv().compile({
+  type: 'object', additionalProperties: false, required: ['id', 'title', 'pass'],
+  properties: {
+    id: { type: 'string', minLength: 1 }, title: { type: 'string', minLength: 1 }, pass: { type: 'boolean' },
+    message: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer', minimum: 1 }, column: { type: 'integer', minimum: 1 },
+  },
+})
+
+/** check.sh stdout: one JSON Result per non-blank line. No lines or any malformed line is a check error. */
+export function parseCheck(stdout: string): { results: Result[]; error?: string } {
+  const lines = stdout.split('\n').map((l) => l.trim()).filter(Boolean)
+  if (lines.length === 0) return { results: [], error: 'the check printed no results' }
+  const results: Result[] = []
+  for (const line of lines) {
+    let r: unknown
+    try { r = JSON.parse(line) } catch { r = undefined }
+    if (!isResult(r)) return { results: [], error: `the check printed a malformed line: ${line.slice(0, 200)}` }
+    results.push(r as Result)
+  }
+  return { results }
+}
+
+/** Stream one of the Lab's scripts into /run/lab, run it in /lab, and delete it. */
+export async function runScript(boxes: Sandboxes, box: string, lab: Lab, script: string, timeoutSeconds: number) {
+  await boxes.putFile(box, `/run/lab/${script}`, readFileSync(join(lab.dir, script)))
+  const r = await boxes.run(box, ['sh', `/run/lab/${script}`], { workdir: '/lab', timeoutSeconds })
+  await boxes.run(box, ['rm', '-rf', '/run/lab'])
+  return r
+}
+
+/** Starting files into /lab, then the Example App into /lab/app when the Lab opts in, then setup.sh. Returns the setup log when it fails, else undefined. */
+export async function setupLab(boxes: Sandboxes, box: string, lab: Lab): Promise<string | undefined> {
+  const files = join(lab.dir, 'files')
+  if (existsSync(files)) await boxes.putDir(box, files, '/lab')
+  else await boxes.run(box, ['mkdir', '-p', '/lab'])
+  if (lab.exampleApp) await boxes.putDir(box, exampleAppDir(lab.dir), '/lab/app')
+  const timeout = lab.setupTimeoutSeconds ?? 120
+  const r = await runScript(boxes, box, lab, 'setup.sh', timeout)
+  if (r.code === 0) return undefined
+  return `${r.stdout}${r.stderr}\n[${r.timedOut ? `setup timed out after ${timeout} s` : `setup exited with code ${r.code}`}]`
+}
+
+/** Run check.sh and parse its results. */
+export async function runCheck(boxes: Sandboxes, box: string, lab: Lab): Promise<{ results: Result[]; error?: string; log: string }> {
+  const timeout = lab.checkTimeoutSeconds ?? 180
+  const r = await runScript(boxes, box, lab, 'check.sh', timeout)
+  const { results, error } = r.timedOut ? { results: [], error: `the check timed out after ${timeout} s` } : parseCheck(r.stdout)
+  return { results, error, log: r.stderr }
+}
+
+/** A file of the Lab's content, or undefined when it is not there. */
+const readLab = (lab: Lab, ...p: string[]) => existsSync(join(lab.dir, ...p)) ? readFileSync(join(lab.dir, ...p), 'utf8') : undefined
+
+export function attempts({ db, boxes, isolation, labs }: { db: Db; boxes: Sandboxes; isolation: Isolation; labs: Map<string, Lab> }) {
+  const view = (r: Row, extra: Partial<AttemptView> = {}): AttemptView => ({
+    id: r.id, labId: r.lab_id, state: r.state, isolation, number: r.number, resetCount: r.reset_count, activeSeconds: r.active_seconds,
+    hints: labs.get(r.lab_id)?.hints.slice(0, r.hints_used) ?? [], ...extra,
+  })
+  const select = 'select *, (select count(*) from attempts b where b.lab_id = attempts.lab_id and b.id <= attempts.id) as number from attempts'
+  const get = (id: number) => db.prepare(`${select} where id = ?`).get(id) as Row | undefined
+  const latest = (labId: string) => db.prepare(`${select} where lab_id = ? order by id desc limit 1`).get(labId) as Row | undefined
+  const now = () => new Date().toISOString()
+  const saveCopy = async (id: number, lab: Lab, box: string) => db.prepare('insert into file_copies (attempt_id, taken_at, files) values (?, ?, ?)')
+    .run(id, now(), JSON.stringify(await readFiles(box, lab)))
+  const newAttempt = (lab: Lab) => {
+    const { lastInsertRowid } = db.prepare(`insert into attempts (lab_id, state, started_at) values (?, 'Starting', ?)`).run(lab.id, now())
+    return build(get(Number(lastInsertRowid))!, lab)
+  }
+  const setState = (id: number, state: AttemptState) => db.prepare('update attempts set state = ? where id = ?').run(state, id)
+
+  /**
+   * Fresh sandbox, starting files into /lab, then setup.sh streamed into /run/lab, run, and deleted;
+   * then the Learner's files from the latest copy taken since the last Reset (none for a new Attempt or right after a Reset).
+   */
+  async function build(row: Row, lab: Lab): Promise<AttemptView> {
+    await boxes.destroy(row.id)
+    const box = await boxes.create(row.id, lab.track)
+    const setupLog = await setupLab(boxes, box, lab)
+    if (setupLog !== undefined) return view(row, { setupFailed: true, setupLog })
+    const copy = db.prepare('select files from file_copies where attempt_id = ? and taken_at > ? order by id desc limit 1').get(row.id, row.reset_at ?? '') as { files: string } | undefined
+    // Only files that are still editor files: the Attempt continues on the Lab's current content.
+    for (const [path, content] of Object.entries<string>(copy ? JSON.parse(copy.files) : {}))
+      if (lab.editorFiles.includes(path)) await boxes.putFile(box, `/lab/${path}`, content)
+    if (row.state === 'Passed') return view(row) // a Reset after Passed: Passed stays passed
+    setState(row.id, 'Active')
+    return view({ ...row, state: 'Active' })
+  }
+
+  /**
+   * Leaving: save a copy of the files of every other Active Attempt with a running sandbox, then destroy every sandbox
+   * but `keep`'s, so only one runs. Starting ones are not copied: their /lab does not hold the Learner's files yet.
+   */
+  async function leaveOthers(keep?: number) {
+    for (const b of await boxes.list()) {
+      if (b.attemptId === keep) continue
+      const row = get(b.attemptId), lab = row && labs.get(row.lab_id)
+      if (b.running && row?.state === 'Active' && lab) await saveCopy(row.id, lab, b.id)
+      await boxes.destroy(b.attemptId)
+    }
+  }
+
+  /** The editor files as they are in /lab. A file that is not there is left out. */
+  async function readFiles(box: string, lab: Lab) {
+    const files: Record<string, string> = {}
+    for (const f of lab.editorFiles) {
+      const r = await boxes.run(box, ['cat', '--', f], { workdir: '/lab' })
+      if (r.code === 0) files[f] = r.stdout
+    }
+    return files
+  }
+
+  return {
+    get: (id: number) => { const r = get(id); return r && view(r) },
+    latest: (labId: string) => { const r = latest(labId); return r && view(r) },
+    /**
+     * Per Lab, derived from its Attempts: passed (ever: a later Gave up does not undo it), Attempt count, best active time of a Passed Attempt,
+     * and why it is on the Review list: given up with no pass since ('gave-up'), or passed only with hints ('hints'); null when it is not.
+     */
+    stats: () => new Map((db.prepare(`select lab_id, count(*) as attempts, max(state = 'Passed') as passed, min(iif(state = 'Passed', active_seconds, null)) as best,
+        max(state = 'Passed' and hints_used = 0) as clean, max(iif(state = 'Passed', id, null)) as last_pass, max(iif(state = 'Gave up', id, null)) as last_give_up
+      from attempts group by lab_id`).all() as { lab_id: string; attempts: number; passed: number; best: number | null; clean: number; last_pass: number | null; last_give_up: number | null }[])
+      .map((r) => [r.lab_id, {
+        passed: !!r.passed, attempts: r.attempts, bestSeconds: r.best,
+        review: r.last_give_up !== null && (r.last_pass ?? 0) < r.last_give_up ? 'gave-up' as const : r.passed && !r.clean ? 'hints' as const : null,
+      }])),
+    readFiles,
+
+    /** Autosave. cat over exec (putFile), not docker cp, which fails under Sysbox; unlike tar it keeps the file's mode. */
+    writeFile: (box: string, path: string, content: string) => boxes.putFile(box, `/lab/${path}`, content),
+
+    /** Stream check.sh into /run/lab, run it in /lab, delete it, and parse its results. All passing moves Active to Passed. */
+    async check(id: number, lab: Lab, box: string): Promise<CheckView> {
+      await saveCopy(id, lab, box)
+      const { results, error, log } = await runCheck(boxes, box, lab)
+      let row = get(id)!
+      if (!error && row.state === 'Active' && results.every((c) => c.pass)) {
+        db.prepare(`update attempts set state = 'Passed', ended_at = ? where id = ?`).run(now(), id)
+        row = { ...row, state: 'Passed' }
+      }
+      return { attempt: view(row), results, checkError: error, log }
+    },
+
+    /**
+     * Opening a Lab: resume its latest Attempt if the sandbox runs, rebuild it if it is still Starting or Active,
+     * and show a Passed or Gave up one as it is. A new Attempt starts here only for a Lab never attempted.
+     */
+    async open(lab: Lab): Promise<AttemptView> {
+      const last = latest(lab.id)
+      await leaveOthers(last?.id)
+      if (!last) return newAttempt(lab)
+      const running = !!(await boxes.runningId(last.id))
+      if (last.state === 'Passed' || last.state === 'Gave up') return view(last, { sandbox: running })
+      if (last.state === 'Active' && running) return view(last)
+      // Returning: Starting while it rebuilds, so a failed setup leaves it ready for Retry.
+      setState(last.id, 'Starting')
+      return build({ ...last, state: 'Starting' }, lab)
+    },
+
+    /** Leave every sandbox, saving Active Attempts' files: on shutdown, and at startup for sandboxes left by a crash. */
+    leaveAll: () => leaveOthers(),
+
+    /** Start a new Attempt; the caller checks the latest one is Passed or Gave up. Its sandbox goes: only one runs at a time. */
+    async startNew(lab: Lab): Promise<AttemptView> {
+      await leaveOthers()
+      return newAttempt(lab)
+    },
+
+    /**
+     * Rebuild the sandbox from scratch. An Active Attempt goes to Starting first, so Check and autosave are refused
+     * while it rebuilds and a failed setup leaves it ready for Retry. A Passed one stays Passed.
+     */
+    async reset(id: number, lab: Lab): Promise<AttemptView> {
+      db.prepare(`update attempts set state = iif(state = 'Passed', 'Passed', 'Starting'), reset_count = reset_count + 1, reset_at = ? where id = ?`).run(now(), id)
+      return build(get(id)!, lab)
+    },
+
+    /** Reveal the next hint. The caller checks the Attempt is Active and a hint is left. */
+    revealHint(id: number) {
+      db.prepare('update attempts set hints_used = hints_used + 1 where id = ?').run(id)
+      return view(get(id)!)
+    },
+
+    /** Ends the Attempt. The sandbox stays for comparing; a copy of the files is kept for the Solution view. */
+    async giveUp(id: number, lab: Lab): Promise<AttemptView> {
+      const box = await boxes.runningId(id)
+      if (box) await saveCopy(id, lab, box)
+      db.prepare(`update attempts set state = 'Gave up', ended_at = ? where id = ?`).run(now(), id)
+      return view(get(id)!, { sandbox: !!box })
+    },
+
+    /** solution.md, check.sh, and each editor file: the Learner's last saved copy beside the Solution's (its overlay, else the starting file). */
+    solution(id: number, lab: Lab): SolutionView {
+      const read = (...p: string[]) => readLab(lab, ...p)
+      const copy = db.prepare('select files from file_copies where attempt_id = ? order by id desc limit 1').get(id) as { files: string } | undefined
+      const mine: Record<string, string> = copy ? JSON.parse(copy.files) : {}
+      return {
+        notes: read('solution.md') ?? '', check: read('check.sh') ?? '',
+        files: lab.editorFiles.map((path) => ({ path, mine: mine[path] ?? '', solution: read('solution', path) ?? read('files', path) ?? '' })),
+      }
+    },
+
+    /**
+     * A linked Interview Question's file: the Learner's own from the last copy of their latest Passed Attempt of the Lab,
+     * else the Solution's (its overlay, else the starting file). A Passed Attempt always has a copy: Check saves one first.
+     */
+    linkedFile(lab: Lab, path: string): { content: string; mine: boolean } {
+      const copy = db.prepare(`select files from file_copies where attempt_id = (select max(id) from attempts where lab_id = ? and state = 'Passed') order by id desc limit 1`)
+        .get(lab.id) as { files: string } | undefined
+      const mine: string | undefined = copy && JSON.parse(copy.files)[path]
+      return mine !== undefined ? { content: mine, mine: true } : { content: readLab(lab, 'solution', path) ?? readLab(lab, 'files', path) ?? '', mine: false }
+    },
+
+    /** Heartbeats from an open, visible Lab page; only Active time counts. */
+    addActiveTime(id: number, seconds: number) {
+      db.prepare(`update attempts set active_seconds = active_seconds + ? where id = ? and state = 'Active'`).run(seconds, id)
+    },
+
+    /** Rerun a failed setup on a fresh sandbox. Not a reset: nothing is counted against the Learner. */
+    retry: (id: number, lab: Lab) => build(get(id)!, lab),
+  }
+}

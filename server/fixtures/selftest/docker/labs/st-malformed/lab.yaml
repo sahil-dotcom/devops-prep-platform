@@ -1,0 +1,8 @@
+id: st-malformed
+title: "Self-test fixture: st-malformed"
+track: docker
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: [answer.txt]
+hints: []

@@ -1,0 +1,48 @@
+== internet from sandbox network (expect failure):
+wget: bad address 'pypi.org'
+  offline ok
+sandbox to prompt: 9.0s
+pull python:3.12: 82.6s
+pull python:3.12-slim: 16.1s
+pull golang:1.23-alpine: 25.4s
+pull alpine:3.20: 5.4s
+pull postgres:16: 43.2s
+pull distroless: FAILED
+== fresh sandbox, python:3.12-slim pulled from mirror during build
+build, vendored wheels: 64.7s
+build index by name FAILED:
+   6 |     CMD ["gunicorn", "-b", "0.0.0.0:8000", "app:app"]
+--------------------
+ERROR: failed to build: failed to solve: process "/bin/sh -c pip install --no-cache-dir --index-url http://pypi:8080/simple --trusted-host pypi -r requirements.txt" did not complete successfully: exit code: 1
+build index add-host FAILED:
+Usage:  docker buildx build [OPTIONS] PATH | URL | -
+
+Run 'docker buildx build --help' for more information
+rebuild after app.py edit (cached deps): 14.2s
+w 231MB
+== Compose stack (app + postgres:16), cold
+compose up --wait: 65.6s
+app /health ok after: 1.2s
+["a"]
+
+sandbox mem with stack up: 157.8MiB / 7.758GiB
+== Go multi-stage (prototype Lab)
+{"criterion":"builds","pass":true}
+{"criterion":"image under 30 MB","pass":true,"message":"15542245 bytes"}
+{"criterion":"prints greeting","pass":true}
+setup + check (Go multi-stage): 75.1s
+second check (warm build cache): 14.7s
+mirror cache size: 674.2M
+wheels: 5.3M
+
+== Retest (2026-12-12): local pip index, python:3.12-slim already pulled, build cache pruned
+pypiserver needs a writable package dir (it chowns it); the first run above had a dead index.
+index build [by name]: FAILED (nested build containers cannot resolve names on labnet-offline)
+index build [--add-host pypi=<ip>]: 45.5s
+index build [--network host]: 37.0s
+wheels build (base already pulled): 43.5s
+sandbox memory limit inside: memory.max = 1073741824 (docker stats shows the host total under Sysbox)
+
+== Seeding /var/lib/docker from a pre-pulled template volume (python:3.12, 1.5G on disk)
+copy template volume: 132.0s   (slower than the 82.6s pull from the mirror)
+seeded sandbox to prompt: 11.0s, image present and runs -> Sysbox accepts a pre-filled volume

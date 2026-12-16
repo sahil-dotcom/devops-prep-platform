@@ -1,0 +1,12 @@
+services:
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://unused/db
+      # gunicorn reads its worker count from WEB_CONCURRENCY: 2 x cores + 1, copied from the old 2-core VM.
+      WEB_CONCURRENCY: "5"
+    ports:
+      - "8000:8000"
+    mem_limit: 128m
+    memswap_limit: 128m
+    restart: unless-stopped

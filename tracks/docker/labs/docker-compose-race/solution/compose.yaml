@@ -1,0 +1,29 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: pw
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # -h localhost: during first-run initialisation Postgres answers on its socket only, so a socket check passes too early.
+      test: ["CMD", "pg_isready", "-h", "localhost", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  app:
+    build: .
+    # Create the items table, then serve. The first step exits if Postgres does not answer.
+    command: ["sh", "-c", "python -c 'import app; app.db().close()' && exec gunicorn app:app"]
+    environment:
+      DATABASE_URL: postgresql://postgres:pw@db/postgres
+    ports:
+      - "8000:8000"
+    restart: on-failure
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

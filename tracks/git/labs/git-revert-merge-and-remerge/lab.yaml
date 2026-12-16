@@ -1,0 +1,11 @@
+id: git-revert-merge-and-remerge
+title: Back out a bad merge, then land the fixed feature
+track: git
+level: senior
+kind: break-and-fix
+exampleApp: false
+editorFiles: []
+hints:
+  - "git log --oneline --graph main shows the merge of feature/checkout. A merge has two parents, so git revert needs -m 1: undo the change relative to the first parent, main's side."
+  - "After git revert -m 1 <merge> and a push, main says the feature's three commits are already merged. Merging the branch again brings only the new fix, and conflicts because main no longer has checkout.py."
+  - "Revert the revert first: git revert <the revert commit>. That restores the original feature, and then git merge feature/checkout adds the fix cleanly. Push main."

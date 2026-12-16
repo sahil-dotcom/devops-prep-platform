@@ -1,0 +1,12 @@
+id: docker-first-dockerfile
+title: Containerise the Example App
+track: docker
+level: beginner
+kind: lab
+exampleApp: true
+editorFiles: [Dockerfile]
+hints:
+  - "Start from python:3.12-slim, set a WORKDIR, and COPY the app/ folder's files into it."
+  - "There is no internet in the sandbox: pip install --no-index --find-links wheels -r requirements.txt installs from the vendored wheels."
+  - "gunicorn binds 127.0.0.1 unless PORT is set. ENV PORT=8000 makes it bind 0.0.0.0:8000, and EXPOSE 8000 lets docker run -P publish it."
+  - "Use the exec form for the start command: CMD [\"gunicorn\", \"app:app\"]."

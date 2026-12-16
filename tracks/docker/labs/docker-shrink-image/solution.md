@@ -1,0 +1,1 @@
+Build in a `golang:1.23-alpine` stage, then copy only the binary into `scratch`. `CGO_ENABLED=0` makes the binary static, so it runs without a libc. The final image holds one ~2 MB file instead of the whole Go toolchain.

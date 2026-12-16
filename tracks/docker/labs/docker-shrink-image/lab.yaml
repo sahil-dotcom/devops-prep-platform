@@ -1,0 +1,11 @@
+id: docker-shrink-image
+title: Shrink the image below 30 MB
+track: docker
+level: intermediate
+kind: lab
+exampleApp: false
+editorFiles: [Dockerfile, main.go]
+hints:
+  - Which stage actually needs the Go toolchain?
+  - "COPY --from=<stage> copies files between stages."
+  - "Build with CGO_ENABLED=0 so the binary runs on alpine or scratch."

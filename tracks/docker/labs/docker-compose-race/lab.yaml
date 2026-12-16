@@ -1,0 +1,14 @@
+id: docker-compose-race
+title: Fix the Compose startup race
+track: docker
+level: intermediate
+kind: break-and-fix
+exampleApp: true
+editorFiles: [compose.yaml]
+hints:
+  - "Run docker compose ps and docker compose logs app. What does the app say the first time it starts, and how many times has it restarted?"
+  - "depends_on: [db] only orders the starts: Compose starts app as soon as the db container is running, not when Postgres accepts connections."
+  - "Give db a healthcheck. pg_isready ships in postgres:16: test: [\"CMD\", \"pg_isready\", \"-h\", \"localhost\", \"-U\", \"postgres\"], with a short interval such as 2s."
+  - "Then make app wait for it with the long form: depends_on: { db: { condition: service_healthy } }. Run docker compose up -d to apply it."
+setupTimeoutSeconds: 300
+checkTimeoutSeconds: 240

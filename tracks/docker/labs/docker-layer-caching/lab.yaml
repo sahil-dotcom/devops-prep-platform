@@ -1,0 +1,12 @@
+id: docker-layer-caching
+title: Make rebuilds fast
+track: docker
+level: intermediate
+kind: lab
+exampleApp: true
+editorFiles: [Dockerfile, .dockerignore]
+hints:
+  - "Run docker build twice after changing only app/app.py. Which steps say CACHED, and which run again?"
+  - "A step's cache breaks when anything it depends on changes, and so does every step after it. COPY app/ . depends on app.py."
+  - "COPY app/requirements.txt and app/wheels/ first, RUN pip install, and only then COPY app/app.py."
+  - ".dockerignore patterns match from the context root: __pycache__ only matches /lab/__pycache__. **/__pycache__ matches it at any depth."

@@ -1,0 +1,8 @@
+id: st-ids-change
+title: "Self-test fixture: st-ids-change"
+track: docker
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: [answer.txt]
+hints: []

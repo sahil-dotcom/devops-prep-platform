@@ -1,0 +1,66 @@
+/* Graphite dark ramp, matched to Monaco vs-dark and the black terminal. One accent: blue. */
+:root {
+  color-scheme: dark;
+  --bg: #141415; --card: #19191b; --raised: #232325;
+  --line: rgb(237 237 237 / 0.08); --line-strong: rgb(237 237 237 / 0.14);
+  --text: #ededed; --text-2: #a1a1a6; --muted: #85858b;
+  --accent: #6ea8fe; --accent-bg: rgb(110 168 254 / 0.10);
+  --ok: #4cc38a; --bad: #e5484d;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; height: 100%; }
+body { font: 15px/1.55 system-ui, sans-serif; color: var(--text); background: var(--bg); }
+.muted { color: var(--muted); }
+[role=alert] { color: var(--bad); }
+
+/* Home, Track and Interview Question pages. */
+main { max-width: 860px; margin: 0 auto; padding: 24px 32px 48px; background: var(--card); min-height: 100%; border-inline: 1px solid var(--line); }
+main h1 { font-size: 28px; font-weight: 600; margin: 12px 0 8px; }
+main h2 { font-size: 20px; font-weight: 500; margin: 28px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+main h3 { font-size: 15px; font-weight: 500; color: var(--text-2); margin: 16px 0 8px; }
+main li { margin: 4px 0; }
+main li[aria-current=step] { background: var(--accent-bg); box-shadow: inset 2px 0 var(--accent); border-radius: 4px; padding: 2px 8px; margin-left: -8px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button { font: inherit; color: var(--text); padding: 4px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); cursor: pointer; transition: background-color 120ms var(--ease); }
+button:hover:not(:disabled) { background: #2c2c2f; }
+button:active:not(:disabled) { transform: scale(0.98); }
+button:disabled { opacity: 0.5; cursor: default; }
+pre { font: 13px/1.5 ui-monospace, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow: auto; }
+textarea { font: inherit; color: var(--text); background: var(--bg); padding: 8px; border: 1px solid var(--line-strong); border-radius: 8px; margin: 8px 0; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+legend { color: var(--text-2); padding: 0 4px; }
+details { margin: 8px 0; } summary { cursor: pointer; font-weight: 500; }
+main .actions { display: flex; gap: 8px; margin: 8px 0 16px; }
+dialog { color: var(--text); background: var(--card); border: 1px solid var(--line-strong); border-radius: 12px; padding: 20px 24px; max-width: 480px; }
+dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+
+/* The Lab view, variant A of the layout prototype: instructions left, editor over terminal centre, results right, actions in the header. */
+.lab {
+  height: 100vh; display: grid; gap: 8px; padding: 8px;
+  grid-template: "top top top" auto "ins ed res" 1fr "ins term res" 1fr / minmax(240px, 26%) 1fr minmax(240px, 24%);
+}
+.lab > header { grid-area: top; display: flex; align-items: center; gap: 16px; padding: 0 4px; }
+.lab > header h1 { font-size: 18px; font-weight: 500; margin: 0; }
+.lab > header p { margin: 0; }
+.lab .actions { margin-left: auto; display: flex; gap: 8px; }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 8px; min-height: 0; min-width: 0; overflow: auto; padding: 8px; }
+.panel h2 { font-size: 15px; font-weight: 500; }
+.ins { grid-area: ins; } .res { grid-area: res; }
+.ed { grid-area: ed; display: grid; grid-template-rows: auto 1fr; padding: 0; overflow: hidden; }
+.term { grid-area: term; padding: 0; overflow: hidden; background: #000; }
+.tabs { display: flex; gap: 2px; align-items: center; border-bottom: 1px solid var(--line); }
+.tabs button { border: 0; border-radius: 0; background: transparent; color: var(--text-2); padding: 8px 12px; }
+.tabs button:hover:not(:disabled) { background: transparent; color: var(--text); }
+.tabs button[aria-selected=true] { box-shadow: inset 0 -2px var(--accent); color: var(--text); font-weight: 500; }
+.tabs span { margin-left: auto; padding-right: 8px; font-size: 12px; }
+
+.spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -2px; }
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+
+.icon { width: 16px; height: 16px; vertical-align: -3px; flex: none; }
+.icon.ok { color: var(--ok); } .icon.bad { color: var(--bad); } .icon.warn { color: #e2a336; }
+.plain { list-style: none; padding-left: 0; }

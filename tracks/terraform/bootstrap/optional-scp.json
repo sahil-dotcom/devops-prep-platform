@@ -1,0 +1,25 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyOtherRegions",
+      "Effect": "Deny",
+      "NotAction": [
+        "iam:*", "sts:*", "organizations:*", "budgets:*", "ce:*", "cur:*", "aws-portal:*",
+        "support:*", "trustedadvisor:*", "health:*", "pricing:*", "s3:ListAllMyBuckets"
+      ],
+      "Resource": "*",
+      "Condition": { "StringNotEquals": { "aws:RequestedRegion": "us-east-1" } }
+    },
+    {
+      "Sid": "DenyCostlyServices",
+      "Effect": "Deny",
+      "Action": [
+        "ec2:RunInstances", "ec2:CreateNatGateway",
+        "rds:CreateDBInstance", "rds:CreateDBCluster",
+        "kms:CreateKey", "secretsmanager:CreateSecret"
+      ],
+      "Resource": "*"
+    }
+  ]
+}

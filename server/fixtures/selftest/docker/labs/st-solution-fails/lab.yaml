@@ -1,0 +1,8 @@
+id: st-solution-fails
+title: "Self-test fixture: st-solution-fails"
+track: docker
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: [answer.txt]
+hints: []

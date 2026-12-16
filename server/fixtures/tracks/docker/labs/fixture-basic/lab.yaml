@@ -1,0 +1,8 @@
+id: fixture-basic
+title: "Fixture: basic"
+track: docker
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: [hello.txt]
+hints: [Look at hello.txt, Create a file named solved]

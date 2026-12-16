@@ -1,0 +1,13 @@
+id: docker-app-and-db
+title: Run the app with its database
+track: docker
+level: beginner
+kind: lab
+exampleApp: true
+editorFiles: [run.sh]
+hints:
+  - "Containers on the default bridge network cannot find each other by name. docker network create gives you one where they can."
+  - "postgres:16 keeps its data in /var/lib/postgresql/data. Mount a named volume there with -v <volume>:/var/lib/postgresql/data."
+  - "postgres:16 needs POSTGRES_PASSWORD. The app then needs DATABASE_URL=postgresql://postgres:<password>@<db container name>/postgres."
+  - "Publish the app with -p 8000:8000, and set PORT=8000 so gunicorn listens on 0.0.0.0 inside the container."
+setupTimeoutSeconds: 300

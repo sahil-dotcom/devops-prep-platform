@@ -1,0 +1,28 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${APP_PORT:-3300}:3300"   # localhost only: this service holds the Docker socket (ADR 0002)
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data:/app/data
+      - ./tracks:/app/tracks:ro   # Lab content; edit on the host, then restart app
+    depends_on: [hubmirror]
+
+  hubmirror:   # Docker Hub pull-through cache for every sandbox; reachable as hubmirror:5000 on labnet
+    image: registry:2
+    restart: unless-stopped
+    environment:
+      REGISTRY_PROXY_REMOTEURL: https://registry-1.docker.io
+    volumes:
+      - hubcache:/var/lib/registry
+    networks: [labnet]
+
+networks:
+  labnet:
+    name: labnet   # fixed name: the backend attaches sandboxes to it
+
+volumes:
+  hubcache:
+    name: hubcache
