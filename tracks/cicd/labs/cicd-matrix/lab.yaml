@@ -1,0 +1,12 @@
+id: cicd-matrix
+title: Add a test matrix
+track: cicd
+level: beginner
+kind: lab
+exampleApp: true
+editorFiles: [.github/workflows/ci.yml]
+hints:
+  - "A matrix goes under the job's strategy: strategy.matrix lists values per key, and GitHub runs one job for every combination. Read a value with ${{ matrix.<key> }}."
+  - "Start from os: [ubuntu-latest, windows-latest] and python: ['3.11', '3.12', '3.13'], then runs-on: ${{ matrix.os }} and python-version: ${{ matrix.python }}. Quote the versions: YAML reads 3.10 as the number 3.1."
+  - "exclude removes every combination an entry matches, even partly: { os: windows-latest, python: '3.11' }. include adds a combination that does not fit the others: { os: ubuntu-latest, python: '3.14', experimental: true }."
+  - "By default one failing job cancels the rest: set strategy.fail-fast: false. continue-on-error: ${{ matrix.experimental == true }} on the job lets only the experimental one fail without failing the run."
