@@ -94,6 +94,7 @@ export function Editor({ attemptId, files, ref, onLint }: { attemptId: number; f
     api<Files>(`/api/attempts/${attemptId}/files`).then((now) => {
       if (!live) return
       for (const p of files) {
+        // No language given: Monaco picks it from the extension (Monarch highlighting; .tf and .tfvars are hcl).
         const m = monaco.editor.createModel(now[p] ?? '', undefined, uri(p))
         s.saved.set(p, m.getValue())
         lint(p)

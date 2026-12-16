@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import { LineCounter, parseDocument, isMap, isNode, isScalar, type Document } from 'yaml'
@@ -16,6 +17,7 @@ export const isComposeFile = (path: string) => /^(docker-)?compose(\.[\w.-]+)?\.
 export async function validate(path: string, content: string): Promise<Result[]> {
   if (isDockerfile(path)) return hadolint(path, content)
   if (isComposeFile(path)) return compose(path, content)
+  if (path.endsWith('.tf')) return tflint(path, content)
   return []
 }
 
@@ -36,6 +38,33 @@ function hadolint(file: string, content: string): Promise<Result[]> {
     })
     p.stdin.end(content)
   })
+}
+
+type TflintRange = { start: { line: number; column: number } }
+type TflintOutput = { issues: { rule: { name: string; severity: string }; message: string; range: TflintRange }[]; errors: { summary: string; range?: TflintRange }[] }
+
+/**
+ * tflint as a binary from the app image, bundled Terraform ruleset only (about 60 ms). It reads a directory, not stdin, so the buffer goes into a temp one.
+ * shortcut: lints the buffer alone, so a Lab that splits its module across editor files gets false unused-variable and required_version findings; send the other .tf files when a Lab does that.
+ */
+function tflint(file: string, content: string): Promise<Result[]> {
+  const dir = mkdtempSync(join(tmpdir(), 'tflint-'))
+  writeFileSync(join(dir, basename(file)), content)
+  return new Promise<Result[]>((resolve, reject) => {
+    // --force: exit 0 with issues; modules are not in the temp directory, so do not follow them.
+    const p = spawn(process.env.TFLINT ?? 'tflint', ['--format=json', '--force', '--no-color', '--call-module-type=none'], { cwd: dir, timeout: 5000 })
+    let out = '', err = ''
+    p.stdout.on('data', (b) => (out += b))
+    p.stderr.on('data', (b) => (err += b))
+    p.on('error', reject)
+    p.on('close', (code) => {
+      let r: TflintOutput
+      try { r = JSON.parse(out) } catch { return reject(new Error(`tflint exited with ${code}: ${err || out}`)) }
+      // A parse error stops the linting, so it is the one finding to show; later errors are often knock-ons of the first.
+      if (r.errors.length) return resolve([{ id: 'hcl-syntax', title: 'HCL syntax', pass: false, message: r.errors[0].summary, file, line: r.errors[0].range?.start.line ?? 1, column: r.errors[0].range?.start.column ?? 1 }])
+      resolve(r.issues.map((i) => ({ id: i.rule.name, title: `${i.rule.name} (${i.rule.severity})`, pass: false, message: i.message, file, line: i.range.start.line, column: i.range.start.column })))
+    })
+  }).finally(() => rmSync(dir, { recursive: true, force: true }))
 }
 
 function compose(file: string, content: string): Result[] {
