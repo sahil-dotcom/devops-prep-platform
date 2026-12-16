@@ -1,0 +1,12 @@
+id: cicd-least-privilege
+title: Least-privilege permissions
+track: cicd
+level: intermediate
+kind: break-and-fix
+exampleApp: true
+editorFiles: [.github/workflows/ci.yml]
+hints:
+  - "`permissions:` at the top of the workflow applies to every job that has no `permissions:` of its own. A job's own block replaces it, it does not add to it."
+  - "List one scope and every scope you did not list becomes `none`. So `permissions: {contents: read}` at the top already means nothing else, for every job."
+  - "Each job needs one thing: `test` checks out the code (`contents: read`), `comment` posts on the pull request (`pull-requests: write`), `release` uploads a release asset (`contents: write`)."
+  - "Top level: `permissions: {contents: read}`. Then give `comment` and `release` their own block, for example `permissions: {pull-requests: write}` and `permissions: {contents: write}`."

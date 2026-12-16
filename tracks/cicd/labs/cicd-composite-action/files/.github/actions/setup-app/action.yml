@@ -1,0 +1,1 @@
+# A composite action: its steps run inside the job that calls it with uses: ./.github/actions/setup-app

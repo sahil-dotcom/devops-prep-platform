@@ -1,0 +1,12 @@
+id: cicd-composite-action
+title: Extract a composite action
+track: cicd
+level: intermediate
+kind: lab
+exampleApp: true
+editorFiles: [.github/workflows/ci.yml, .github/actions/setup-app/action.yml]
+hints:
+  - "An `action.yml` needs `name:`, `description:` and `runs:`. For a composite action, `runs:` has `using: composite` and a list of `steps:`, written like a job's steps."
+  - "Move the three steps after checkout (setup-python and the two pip commands) into `runs.steps`. Every `run:` step in a composite action needs `shell: bash`."
+  - "Declare `inputs:` with `python-version:` (a `description:`, `required: false`, `default: \"3.12\"`) and pass `${{ inputs.python-version }}` to setup-python."
+  - "Each job keeps `actions/checkout` as its first step, then `- uses: ./.github/actions/setup-app`: a local action is read from the checked-out repo, so it only exists after checkout."
