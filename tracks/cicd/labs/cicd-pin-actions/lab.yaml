@@ -1,0 +1,12 @@
+id: cicd-pin-actions
+title: Pin every action by commit SHA
+track: cicd
+level: intermediate
+kind: break-and-fix
+exampleApp: true
+editorFiles: [.github/workflows/ci.yml, .github/workflows/release.yml, .github/actions/setup-app/action.yml]
+hints:
+  - "A tag like `@v4` or a branch like `@main` can be moved to other code by whoever controls the action's repo. A full 40-character commit SHA cannot: that commit's contents never change."
+  - "`cat action-shas.txt` lists one approved SHA per action. Replace the ref after `@` with it and keep the tag as a comment: `uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2`."
+  - "Look in all three files: the composite action in `.github/actions/setup-app` uses an action too. `./.github/actions/setup-app` itself and `docker://python:3.12-slim` stay as they are."
+  - "Pinned actions lose actionlint's input check. One `with:` input of `actions/upload-artifact` is misspelled: its inputs use hyphens (`retention-days`)."

@@ -6,7 +6,7 @@ import os
 import tempfile
 import unittest
 
-from cicd import criterion, expand_matrix, fail, glob_match, lint, load
+from cicd import SCOPES, criterion, expand_matrix, fail, glob_match, job_permissions, lint, load, uses_refs
 
 
 TMP = tempfile.TemporaryDirectory()  # removed at exit, so the image build leaves no test folders behind
@@ -28,6 +28,60 @@ class Load(unittest.TestCase):
         doc = load(os.path.join(root, "ci.yml"))
         self.assertEqual(doc["on"], {"push": {"branches": ["main"]}})
         self.assertNotIn(True, doc)
+
+
+def wf(text):
+    return load(os.path.join(tree({"w.yml": text}), "w.yml"))
+
+
+def only(**granted):
+    """Every scope none except `granted` (scope names with _ for -)."""
+    return {s: granted.get(s.replace("-", "_"), "none") for s in SCOPES}
+
+
+JOBS = "jobs:\n  a: {runs-on: x}\n  b:\n    runs-on: x\n    permissions: {pull-requests: write}\n"
+
+
+class JobPermissions(unittest.TestCase):
+    def test_a_workflow_block_applies_to_a_job_without_one_and_unlisted_scopes_are_none(self):
+        self.assertEqual(job_permissions(wf("on: push\npermissions: {contents: read}\n" + JOBS), "a"), only(contents="read"))
+
+    def test_a_job_block_replaces_the_workflow_block(self):
+        self.assertEqual(job_permissions(wf("on: push\npermissions: {contents: read}\n" + JOBS), "b"), only(pull_requests="write"))
+
+    def test_read_all_write_all_and_empty_expand(self):
+        for block, value in (("read-all", "read"), ("write-all", "write"), ("{}", "none")):
+            perms = job_permissions(wf(f"on: push\npermissions: {block}\n" + JOBS), "a")
+            self.assertEqual(perms, dict.fromkeys(SCOPES, value), block)
+
+    def test_no_block_anywhere_is_none_meaning_the_repository_default(self):
+        self.assertIsNone(job_permissions(wf("on: push\n" + JOBS), "a"))
+
+    def test_an_unknown_shorthand_is_an_error(self):
+        with self.assertRaises(ValueError):
+            job_permissions(wf("on: push\npermissions: read\n" + JOBS), "a")
+
+
+class UsesRefs(unittest.TestCase):
+    def test_every_step_and_job_uses_with_its_location(self):
+        doc = wf("""on: push
+jobs:
+  call:
+    uses: ./.github/workflows/x.yml
+  test:
+    steps:
+      - run: echo
+      - uses: actions/cache@v4
+        with: {key: k}
+""")
+        self.assertEqual(uses_refs(doc), [
+            {"uses": "./.github/workflows/x.yml", "job": "call", "step": None, "with": {}},
+            {"uses": "actions/cache@v4", "job": "test", "step": 2, "with": {"key": "k"}},
+        ])
+
+    def test_composite_action_steps_have_no_job(self):
+        doc = wf("name: a\nruns:\n  using: composite\n  steps:\n    - uses: actions/setup-python@v5\n")
+        self.assertEqual(uses_refs(doc), [{"uses": "actions/setup-python@v5", "job": None, "step": 1, "with": {}}])
 
 
 CALLEE = """on:
