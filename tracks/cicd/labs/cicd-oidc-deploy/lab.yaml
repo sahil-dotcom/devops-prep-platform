@@ -1,0 +1,12 @@
+id: cicd-oidc-deploy
+title: Deploy to AWS with OIDC behind an environment
+track: cicd
+level: senior
+kind: lab
+exampleApp: true
+editorFiles: [.github/workflows/deploy.yml, trust-policy.json]
+hints:
+  - "With OIDC, the job asks GitHub for a short-lived signed token and trades it at AWS STS for credentials of a role. `aws-actions/configure-aws-credentials` does both when it gets `role-to-assume` and `aws-region` and no keys."
+  - "A job can request the token only with `permissions: id-token: write`. Put it on `deploy` alone, with `contents: read` for the checkout, and set `permissions: {contents: read}` at the top so `test` gets nothing more."
+  - "Gate the job: `needs: test`, `environment: production`, and `if: github.ref == 'refs/heads/main'`, because the workflow also runs on pull requests."
+  - "In the trust policy, `StringLike` on `repo:example-org/*` lets any repo of the org, on any branch, assume the role. Use `StringEquals` with `token.actions.githubusercontent.com:aud` = `sts.amazonaws.com` and `:sub` = `repo:example-org/example-app:environment:production`."

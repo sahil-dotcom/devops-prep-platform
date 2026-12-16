@@ -1,0 +1,12 @@
+id: cicd-reusable-secrets
+title: "Secrets into a reusable workflow: inherit vs explicit"
+track: cicd
+level: senior
+kind: break-and-fix
+exampleApp: true
+editorFiles: [.github/workflows/release.yml, .github/workflows/publish.yml]
+hints:
+  - "`secrets: inherit` hands the callee every secret the caller can see: the repo's, the org's and the environment's. Declare what the callee needs instead, under `on: workflow_call: secrets:`, and pass only that."
+  - "In `publish.yml`: `on: workflow_call: {inputs: {registry: {type: string, required: true}}, secrets: {registry_token: {required: true}}}`. Then read them as `${{ inputs.registry }}` and `${{ secrets.registry_token }}`."
+  - "A called workflow never sees the caller's workflow-level `env:`, so `env.REGISTRY` is empty in `publish.yml`. And `${{ env.REGISTRY }}` is not allowed in a calling job's `with:`: write the host there, `with: {registry: registry.example-org.com}`."
+  - "Pass the secret by name: `secrets: {registry_token: ${{ secrets.REGISTRY_TOKEN }}}`. Give the calling job `permissions: {contents: read, packages: write}`: the callee's token can never get more than that."

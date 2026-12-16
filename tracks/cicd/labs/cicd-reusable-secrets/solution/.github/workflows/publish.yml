@@ -1,0 +1,35 @@
+name: Publish
+
+# Builds the app's image and pushes it to the org's registry, with a copy on ghcr.io.
+on:
+  workflow_call:
+    inputs:
+      registry:
+        type: string
+        required: true
+    secrets:
+      registry_token:
+        required: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      IMAGE: example-app:${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: printf 'FROM python:3.12-slim\nCOPY . /app\nCMD ["python", "/app/app.py"]\n' | docker build -t "$IMAGE" -f - app
+      - run: |
+          echo "$TOKEN" | docker login "$REGISTRY" -u ci --password-stdin
+          docker tag "$IMAGE" "$REGISTRY/$IMAGE"
+          docker push "$REGISTRY/$IMAGE"
+        env:
+          REGISTRY: ${{ inputs.registry }}
+          TOKEN: ${{ secrets.registry_token }}
+      - run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$IMAGE" "ghcr.io/$GITHUB_REPOSITORY_OWNER/$IMAGE"
+          docker push "ghcr.io/$GITHUB_REPOSITORY_OWNER/$IMAGE"
+        env:
+          GH_TOKEN: ${{ github.token }}
