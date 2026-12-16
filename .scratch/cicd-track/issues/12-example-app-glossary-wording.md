@@ -6,7 +6,11 @@ Source: [the CI/CD Track spec](../spec.md), "Example App".
 
 **Blocked by:** None (can start immediately)
 
-**Status:** needs-triage (the Learner decides: soften the glossary to "with a database where the Track needs one", or give the CI/CD Example App a database it never uses)
+**Status:** done
 
-- [ ] The Learner's choice is recorded here
-- [ ] GLOSSARY.md or the CI/CD spec is updated to match
+- [x] The Learner's choice is recorded here
+- [x] GLOSSARY.md or the CI/CD spec is updated to match
+
+## Comments
+
+2026-12-16: the Learner chose to soften the glossary. GLOSSARY.md now says "with a database where the Track needs one"; the CI/CD Example App keeps no database.
