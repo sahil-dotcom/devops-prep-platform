@@ -1,0 +1,2 @@
+# Pinned for the Labs that cache dependencies. Never installed: the app itself needs only the standard library.
+requests==2.32.5

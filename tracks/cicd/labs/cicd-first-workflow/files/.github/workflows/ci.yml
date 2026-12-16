@@ -1,0 +1,2 @@
+# The CI workflow for the Example App in app/. GitHub runs every workflow in .github/workflows/.
+# Run the unit tests on every pull request and on pushes to main.
