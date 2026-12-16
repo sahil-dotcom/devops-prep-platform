@@ -62,7 +62,7 @@ test('a Terraform Attempt gets a mode 600 credentials file and the per-Attempt e
 
   const ws = await app.injectWS(`/api/attempts/${attempt.id}/terminal`, { headers: { host: 'localhost' } })
   t.after(() => ws.terminate())
-  const out = await terminalUntil(ws, 'stat -c "mode=%a" /root/.aws/credentials; env | grep -E "^(AWS_|TF_)" | sort; cat setup-saw; aws configure get aws_access_key_id; echo done-$((40+2))\n', /done-42/, 30_000)
+  const out = await terminalUntil(ws, 'stat -c "mode=%a" /root/.aws/credentials; env | grep -E "^(AWS_|TF_)" | sort; cat setup-saw; aws configure get aws_access_key_id; echo done-$((40+2))\n', /done-42/, 120_000) // the AWS CLI (Python) starts slowly on a busy host
   assert.match(out, /mode=600/)
   assert.match(out, /AWS_REGION=us-east-1/)
   assert.match(out, new RegExp(`TF_VAR_attempt=${attemptId}\\b`))
