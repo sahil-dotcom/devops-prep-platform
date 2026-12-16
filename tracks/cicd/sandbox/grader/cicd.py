@@ -74,3 +74,44 @@ def lint(paths=(), root="/lab"):
         return findings
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+# GITHUB_TOKEN scopes, as actionlint 1.7.12 lists them.
+SCOPES = ("actions", "artifact-metadata", "attestations", "checks", "contents", "deployments", "discussions", "id-token",
+          "issues", "models", "packages", "pages", "pull-requests", "repository-projects", "security-events", "statuses")
+
+
+def job_permissions(doc, job):
+    """
+    The permissions job `job` ends up with, as {scope: read | write | none} over every scope, or None when neither the job
+    nor the workflow sets any (the repository default applies). A job block applies instead of the workflow block; any
+    listed scope sets the unlisted ones to none; read-all, write-all and {} expand.
+    """
+    block = doc["jobs"][job].get("permissions", doc.get("permissions"))
+    if block is None:
+        return None
+    if block in ("read-all", "write-all"):
+        return dict.fromkeys(SCOPES, block[:-4])
+    if not isinstance(block, dict):
+        raise ValueError(f"permissions: {block} is not read-all, write-all or a map of scopes")
+    return {s: block.get(s, "none") for s in SCOPES}
+
+
+def uses_refs(doc):
+    """
+    Every `uses:` of a workflow (job and step level) or a composite action (runs.steps), in file order, as dicts with
+    uses, job (None in an action), step (1-based, None for a job that calls a reusable workflow) and with ({} if none).
+    """
+    def steps(job, items):
+        return [{"uses": s["uses"], "job": job, "step": i, "with": s.get("with") or {}}
+                for i, s in enumerate(items or [], 1) if isinstance(s, dict) and "uses" in s]
+    if isinstance(doc.get("runs"), dict):
+        return steps(None, doc["runs"].get("steps"))
+    refs = []
+    for name, job in (doc.get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        if "uses" in job:
+            refs.append({"uses": job["uses"], "job": name, "step": None, "with": job.get("with") or {}})
+        refs += steps(name, job.get("steps"))
+    return refs
