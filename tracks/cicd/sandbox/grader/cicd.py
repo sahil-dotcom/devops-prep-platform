@@ -1,6 +1,8 @@
 """The CI/CD Track's shared grader library, installed as /opt/cicd/cicd.py. Every Lab's check.sh imports it."""
+import itertools
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -74,3 +76,62 @@ def lint(paths=(), root="/lab"):
         return findings
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _glob_regex(pattern):
+    """
+    A GitHub filter pattern as a regex: `*` matches anything but `/`, `**` anything, `**/` also nothing, `?` and `+`
+    quantify the preceding character, `[...]` is a character class and `\\` escapes. Not fnmatch: its `*` matches `/`.
+    """
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] in "?+" and out:
+            out, i = out + pattern[i], i + 1
+        elif pattern[i] == "[" and "]" in pattern[i:]:
+            j = pattern.index("]", i)
+            out, i = out + pattern[i:j + 1], j + 1
+        elif pattern[i] == "\\" and i + 1 < len(pattern):
+            out, i = out + re.escape(pattern[i + 1]), i + 2
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return out
+
+
+def glob_match(patterns, path):
+    """
+    Whether a branch, tag or path filter (one pattern or a list) matches `path`. In a list the last matching pattern
+    decides: a `!` pattern excludes and a later positive one re-includes, so only `!` patterns match nothing.
+    """
+    matched = False
+    for p in [patterns] if isinstance(patterns, str) else patterns:
+        p = str(p)
+        if re.fullmatch(_glob_regex(p[1:] if p.startswith("!") else p), path):
+            matched = not p.startswith("!")
+    return matched
+
+
+def expand_matrix(strategy):
+    """
+    The combinations a job's `strategy` runs, as GitHub expands `strategy.matrix`: the product of its keys, minus every
+    combination an `exclude` entry partly matches, then each `include` entry merged into every combination whose original
+    keys it does not change (values added by earlier entries may be overwritten), or added on its own if it fits none.
+    """
+    matrix = dict(strategy["matrix"])
+    exclude, include = matrix.pop("exclude", None) or [], matrix.pop("include", None) or []
+    keys = list(matrix)
+    combos = [dict(zip(keys, values)) for values in itertools.product(*matrix.values())] if keys else []
+    combos = [c for c in combos if not any(all(c.get(k) == v for k, v in e.items()) for e in exclude)]
+    added = []
+    for entry in include:
+        fits = [c for c in combos if all(c[k] == v for k, v in entry.items() if k in keys)]
+        for c in fits:
+            c.update(entry)
+        if not fits:
+            added.append(dict(entry))
+    return combos + added

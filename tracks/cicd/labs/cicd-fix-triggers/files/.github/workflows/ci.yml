@@ -1,0 +1,23 @@
+# The CI workflow for the Example App in app/.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    branches-ignore: ['dependabot/**']
+  pull_request:
+    paths: ['app/*']
+    paths-ignore: ['docs/**']
+  schedule:
+    - cron: '*/2 * * * *'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s app

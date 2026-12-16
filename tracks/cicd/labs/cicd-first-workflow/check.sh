@@ -4,7 +4,7 @@ exec python3 -B - <<'PY'
 import sys
 sys.path.insert(0, "/opt/cicd")
 import yaml
-from cicd import criterion, fail, lint, load
+from cicd import criterion, fail, glob_match, lint, load
 
 WF = ".github/workflows/ci.yml"
 
@@ -54,14 +54,14 @@ def _():
     if "push" not in ev:
         fail("on: has no push event", WF)
     push = ev["push"] or {}
-    # GitHub: with only tag filters, or only a branch filter, a push of the other kind does not start the workflow.
-    # shortcut: branch filters match main by exact name, * or ** only; use glob_match once the library has it.
-    if "branches" not in push and not {"branches-ignore", "tags", "tags-ignore"} & push.keys():
-        return
-    if "branches-ignore" in push and "branches" not in push and "main" not in push["branches-ignore"] and not {"tags", "tags-ignore"} & push.keys():
-        return
-    branches = push.get("branches") or []
-    if not {"main", "*", "**"} & set([branches] if isinstance(branches, str) else branches):
+    listed = lambda key: [push[key]] if isinstance(push[key], str) else list(push[key] or [])
+    if "branches" in push:
+        runs = glob_match(listed("branches"), "main")
+    elif "branches-ignore" in push:
+        runs = not glob_match(listed("branches-ignore"), "main")
+    else:
+        runs = not {"tags", "tags-ignore"} & push.keys()  # GitHub: with only tag filters, a branch push does not start it
+    if not runs:
         fail("push: does not run for main: list it under branches", WF)
 
 
