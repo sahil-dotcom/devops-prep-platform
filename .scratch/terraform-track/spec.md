@@ -226,10 +226,10 @@ Approved on 2026-12-14: each default below holds.
 
 - Still **[unverified]** from the research, to settle while building:
   - AWS CLI v2 on the Alpine-based `docker:dind`;
-  - `bucket_namespace` in the pinned AWS provider;
+  - ~~`bucket_namespace` in the pinned AWS provider~~: settled 2026-12-17 (ticket 06). Provider 6.75.0 has it, and the Lab role creates buckets with it;
   - whether `terraform console` holds the S3 lock (L10's setup);
   - whether `terraform test` passes the `TF_AWS_DEFAULT_TAGS_*` variables through (L12);
-  - real `plan` and `apply` timings. Set `checkTimeoutSeconds` from the self-test measurements.
+  - real `plan` and `apply` timings. Set `checkTimeoutSeconds` from the self-test measurements. `tf-first-bucket`'s are in ticket 06.
 
   The full list is at the bottom of the research file.
 - Sandbox image size grows by about 800 MB for the AWS provider mirror. That is disk, not memory: the 1 GB sandbox limit is unchanged.

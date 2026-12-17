@@ -1,0 +1,12 @@
+id: tf-first-bucket
+title: Create a versioned, tagged bucket
+track: terraform
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: [main.tf]
+hints:
+  - "An aws_s3_bucket resource with bucket = \"tftrack-assets-${local.bucket_tail}\" and bucket_namespace = \"account-regional\". The Lab role may only touch buckets named tftrack-*."
+  - "Versioning is its own resource, aws_s3_bucket_versioning, pointing at the bucket's id with versioning_configuration { status = \"Enabled\" }. The versioning block inside aws_s3_bucket is deprecated."
+  - "tags = { owner = \"learner\" } on the bucket. Track and AttemptId are added by the provider from TF_AWS_DEFAULT_TAGS_* in the environment: run env | grep TF_ to see them."
+  - "terraform init is done. Run terraform plan, read it, then terraform apply. Check passes once a second plan says No changes."
