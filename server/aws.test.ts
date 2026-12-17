@@ -213,6 +213,32 @@ test('starting a new Attempt runs teardown for the Gave up one it replaces', asy
   assert.match(old.teardownLog, /teardown ran: .*\[teardown exited with code 1\]/s)
 })
 
+test('leaving a Gave up Attempt runs teardown before its sandbox goes', async (t) => {
+  const { app } = await tfApp(t, { aws: awsOptions(fakeAws().assumeRole) })
+  const attempt = (await open(app)).json()
+  await failTeardown(app, attempt.id)
+  assert.equal((await app.inject({ method: 'POST', url: `/api/attempts/${attempt.id}/give-up` })).json().state, 'Gave up')
+  assert.equal((await app.inject({ method: 'POST', url: '/api/labs/fixture-tf-other/attempts' })).json().state, 'Active')
+  const back = (await open(app)).json()
+  assert.equal(back.state, 'Gave up', 'a failed teardown never changes Gave up')
+  assert.equal(back.sandbox, false)
+  assert.match(back.teardownLog, /teardown ran: .*\[teardown exited with code 1\]/s)
+})
+
+test('starting a new Attempt runs teardown for the Passed one it replaces', async (t) => {
+  const { app } = await tfApp(t, { aws: awsOptions(fakeAws().assumeRole) })
+  const attempt = (await open(app)).json()
+  assert.equal((await app.inject({ method: 'POST', url: `/api/attempts/${attempt.id}/check` })).json().attempt.state, 'Passed')
+  await failTeardown(app, attempt.id)
+  const next = (await app.inject({ method: 'POST', url: '/api/labs/fixture-tf/attempts/new' })).json()
+  assert.equal(next.number, 2)
+  const old = (await app.inject(`/api/attempts/${attempt.id}`)).json()
+  assert.equal(old.state, 'Passed')
+  assert.match(old.teardownLog, /teardown ran: .*\[teardown exited with code 1\]/s)
+  assert.equal(next.teardownLog, undefined)
+  assert.equal(next.replacedTeardownLog, old.teardownLog, "the new Attempt's page shows the failure too")
+})
+
 /** The app again on another app's files, with its info and warn messages recorded from startup on: that is where the sweep reports. */
 async function restart(t: TestContext, { dbPath, contentDir, instance }: { dbPath: string; contentDir: string; instance: string }, aws?: AppOptions['aws']) {
   const app = buildApp({ dbPath, contentDir, instance, aws })
@@ -262,4 +288,24 @@ test('the startup sweep runs in a Terraform sandbox with fresh credentials, give
   const { logs } = await restart(t, first, awsOptions(assumeRole))
   assert.equal(aws.sessions[before], `attempt-${install}-sweep`)
   assert.deepEqual(logs(), [`Startup sweep: keep=${install}-${active.id} ${install}-${active.id + 1} region=us-east-1 bucket=tftrack-state-test aws_access_key_id = AKIAFAKE${String(before + 1).padStart(8, '0')}`])
+})
+
+test('a successful startup sweep clears the teardown failure of the Attempts it swept, and keeps the Active ones', async (t) => {
+  const aws = fakeAws()
+  const first = await tfApp(t, { aws: awsOptions(aws.assumeRole) })
+  const { app } = first
+  const gaveUp = (await open(app)).json()
+  await failTeardown(app, gaveUp.id)
+  await app.inject({ method: 'POST', url: `/api/attempts/${gaveUp.id}/give-up` })
+  const active = (await app.inject({ method: 'POST', url: '/api/labs/fixture-tf/attempts/new' })).json()
+  assert.match((await app.inject(`/api/attempts/${gaveUp.id}`)).json().teardownLog, /teardown exited with code 1/)
+  await failTeardown(app, active.id)
+  const reset = (await app.inject({ method: 'POST', url: `/api/attempts/${active.id}/reset` })).json()
+  assert.equal(reset.state, 'Active')
+  assert.match(reset.teardownLog, /teardown exited with code 1/)
+  await app.close()
+
+  const { app: again } = await restart(t, first, awsOptions(aws.assumeRole))
+  assert.equal((await again.inject(`/api/attempts/${gaveUp.id}`)).json().teardownLog, undefined, 'the sweep removed its resources')
+  assert.match((await again.inject(`/api/attempts/${active.id}`)).json().teardownLog, /teardown exited with code 1/, 'kept, so not swept')
 })

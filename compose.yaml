@@ -2,6 +2,7 @@ services:
   app:
     build: .
     restart: unless-stopped
+    stop_grace_period: 4m   # shutdown runs teardown.sh for a left Passed or Gave up Attempt (180 s timeout), then removes sandboxes
     ports:
       - "127.0.0.1:${APP_PORT:-3300}:3300"   # localhost only: this service holds the Docker socket (ADR 0002)
     volumes:
@@ -10,7 +11,7 @@ services:
       - ./tracks:/app/tracks:ro   # Lab content; edit on the host, then restart app
       # shortcut: Docker creates a missing ~/.aws/sso/cache on the host as root, which breaks `aws configure sso` (README says to chown); fine while the Learner is the only user.
       - ${HOME}/.aws:/root/.aws:ro   # Terraform Track: your IAM Identity Center profile, read only
-      # Writable, so the SDK can save a refreshed SSO token; read only, it would keep re-refreshing from the stale file (ticket 04).
+      # Writable, so the SDK can save a refreshed SSO token; read only, it would keep re-refreshing from the stale file.
       - ${HOME}/.aws/sso/cache:/root/.aws/sso/cache
     env_file:
       - path: .env   # AWS_PROFILE and the TFTRACK_ keys; optional for the other Tracks

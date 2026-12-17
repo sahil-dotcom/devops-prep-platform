@@ -25,7 +25,7 @@ export function stsAssumeRole({ profile, roleArn, region }: { profile: string; r
   }
 }
 
-/** AssumeRole for one AttemptId, refused unless the role is in the sandbox account (story 3) and the base sign-in works (story 4). */
+/** AssumeRole for one AttemptId, refused unless the role is in the sandbox account and the base sign-in works. */
 export async function labCredentials(aws: AwsConfig | undefined, attemptId: string) {
   if (!aws) throw new Refused('The Terraform Track needs AWS: follow "Terraform Track setup" in the README, then restart the app.')
   let r: Awaited<ReturnType<AssumeRole>>
@@ -42,9 +42,10 @@ export async function labCredentials(aws: AwsConfig | undefined, attemptId: stri
 }
 
 /** The per-Attempt environment of every exec; scripts also get TF_IN_AUTOMATION=1. */
-export const labEnv = (aws: AwsConfig, attemptId: string, script: boolean) => [
+export type EnvKind = 'script' | 'terminal'
+export const labEnv = (aws: AwsConfig, attemptId: string, kind: EnvKind) => [
   `AWS_REGION=${aws.region}`, `TF_VAR_attempt=${attemptId}`, `TF_VAR_account_id=${aws.accountId}`, `TF_VAR_state_bucket=${aws.stateBucket}`,
-  'TF_AWS_DEFAULT_TAGS_Track=terraform', `TF_AWS_DEFAULT_TAGS_AttemptId=${attemptId}`, ...(script ? ['TF_IN_AUTOMATION=1'] : []),
+  `TF_AWS_DEFAULT_TAGS_Track=${AWS_TRACK}`, `TF_AWS_DEFAULT_TAGS_AttemptId=${attemptId}`, ...(kind === 'script' ? ['TF_IN_AUTOMATION=1'] : []),
 ]
 
 /** The shared credentials file the AWS CLI and the Terraform AWS provider read. */

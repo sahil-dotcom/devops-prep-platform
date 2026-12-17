@@ -5,8 +5,8 @@ The Terraform Track runs its Labs against a real AWS account. The Learner provid
 ## Consequences
 
 - This is the one exception to "no paid cloud" and to "works offline once the mirror is warm". The Terraform Track needs internet. The Docker MVP is unchanged.
-- Credentials are short-lived STS credentials from an assumed Lab role, injected as environment variables into every exec. No static access keys are stored in Lab files or the repo.
-- The Lab role is limited to S3, DynamoDB, SQS, SNS and SSM, in one region, on resources tagged for the Track. A budget of about USD 5 has an action that denies the role. A forgotten resource costs real money.
+- Credentials are short-lived STS credentials from an assumed Lab role, written into each Terraform sandbox as the file `/root/.aws/credentials` (mode 600) and rewritten every 45 min. Not environment variables: a role chained from an Identity Center session lasts at most 1 h, and a running shell's environment cannot be refreshed. No static access keys are stored in Lab files or the repo. (Amended 2026-12-17; first written as environment variables.)
+- The Lab role is limited to S3, DynamoDB, SQS, SNS and SSM, in one region, on resources tagged for the Track, plus the Resource Groups Tagging API so the startup sweep and self-test can find tagged resources. A budget of about USD 5 has an action that denies the role. A forgotten resource costs real money.
 - Labs use free-tier services only: no Secrets Manager, customer-managed KMS keys, DynamoDB on-demand, EC2, NAT or RDS.
 - The Lab folder needs a new `teardown.sh`, run when an Attempt is Passed, Given up, Reset or abandoned. A sweep deletes anything still tagged with the Attempt id. The Track also needs its own sandbox image with `terraform`, the AWS CLI and `jq`.
 - Avoid the AWS Free plan: it ends after 6 months, after which the account is suspended and its data erased unless upgraded.

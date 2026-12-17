@@ -26,3 +26,9 @@ Source: [the Terraform Track spec](../spec.md), "Lab folder and script contract"
 - **For ticket 08 (startup sweep):** `onReady` runs `leaveAll()` (which now tears down any crash-left Passed or Gave up sandboxes) and then `boxes.cleanup()`. The sweep should run after both. The sweep and the record work separately: `teardown_log` stays set until a later teardown of the same Attempt succeeds, and nothing reruns a failed teardown. The sweep is what removes those resources, because every Passed or Gave up Attempt counts as not Active. If ticket 08 wants to clear `teardown_log` after it deletes an Attempt's resources, it should set the column to null there.
 - Tests in `server/aws.test.ts`, with fixture Labs `fixture-tf` (its `teardown.sh` prints the AttemptId, `TF_IN_AUTOMATION` and the access key it saw, and fails when `main.tf` contains `fail-teardown`), `fixture-tf-other` (something to leave to) and `fixture-tf-no-teardown` (hidden).
 - Full `npm test` on 2026-12-17 (load average about 6): 51 of 52 passed. The one failure was the `setupTimeoutSeconds` test's 25 s wall-clock limit (its setup-log assertions passed). It passes when run alone. Ticket 04 saw the same thing. `server/aws.test.ts` and `server/content.test.ts` together: 11 of 11.
+
+**2026-12-17, code review fixes**
+
+- When Start a new Attempt replaces an Attempt whose teardown failed, the new Attempt's response now carries `replacedTeardownLog`, and the Lab page shows it ("Teardown of the previous Attempt failed"). It is not stored on the new Attempt, so it is gone after a reload; the old Attempt keeps its record (and the startup sweep clears it once it removes those resources).
+- Added the two missing tests: teardown on leaving a Gave up Attempt, and on Start a new Attempt replacing a Passed one.
+- `compose.yaml` sets `stop_grace_period: 4m`, so Docker does not kill the app during a shutdown teardown (180 s timeout).

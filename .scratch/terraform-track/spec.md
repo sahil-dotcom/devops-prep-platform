@@ -92,7 +92,7 @@ These add to the MVP's 64 stories; those still apply.
 
   Leaving an Active Attempt does not tear down: its resources wait for the Learner's return. They cost nothing within the free limits, and state is in S3.
 - **Teardown failures** are recorded on the Attempt, shown with their log in the results column, and written to the startup log. They never change Passed or Gave up.
-- **Startup sweep:** `tracks/terraform/sweep.sh` runs in a Terraform sandbox. It calls `GetResources` for `Track=terraform`, deletes every resource whose `AttemptId` is not an Active Attempt in this database, and removes the matching `attempts/<AttemptId>/` state keys with all versions. It runs only when the Track has Labs and credentials are configured. It logs what it deleted.
+- **Startup sweep:** `tracks/terraform/sweep.sh` runs in a Terraform sandbox. It calls `GetResources` for `Track=terraform`, deletes every resource whose `AttemptId` is not an Active or Starting Attempt in this database, and removes the matching `attempts/<AttemptId>/` state keys with all versions. Starting Attempts are kept because the Learner returns to them after a failed or refused setup (approved 2026-12-17). It never touches `selftest-*` AttemptIds (self-test's step 7 cleans those up) or resources with no or an empty `AttemptId` tag. After it succeeds, the swept Attempts' teardown failures are cleared. It runs only when the Track has Labs and credentials are configured. It logs what it deleted.
 - Setup must be idempotent, because it reruns on return to an Active Attempt. On first run it writes a `suffix` (AttemptId plus 4 random hex characters) into `terraform.auto.tfvars`, so a Reset never reuses a name. SQS refuses a deleted queue's name for 60 s.
 - Every Lab except L7 ships a `backend.tf` that is not an editor file. `setup.sh` runs `terraform init -backend-config=bucket=$TF_VAR_state_bucket -backend-config=key=attempts/$TF_VAR_attempt/terraform.tfstate`, with `use_lockfile = true`.
 
@@ -198,7 +198,7 @@ Links to Labs (`fromLab`; the file is chosen when the Lab is written):
 - A workspaces Lab, multi-region Labs, and policy-as-code tooling (Sentinel, OPA, conftest) in Labs. Covered by Interview Questions only.
 - OpenTofu as a runtime. It is covered by an Interview Question.
 - `terraform validate` while typing, an HCL language server, tflint cloud rulesets, trivy and checkov.
-- Tearing down Active Attempts the Learner left and never returned to. The startup sweep keeps only Active Attempts' resources, and those are free.
+- Tearing down Active Attempts the Learner left and never returned to. The startup sweep keeps only Active and Starting Attempts' resources, and those are free.
 - A UI for the sweep: it runs at startup and logs.
 
 ## Decided Questions

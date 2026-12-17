@@ -48,6 +48,18 @@ _Avoid_: Solution, correct answer
 A deeper "why" probe shown after an Interview Question's Model answer. It is not scored.
 _Avoid_: Sub-question, probe
 
+**AttemptId**:
+The id that tags an Attempt's AWS resources and names its Terraform state: `<install id>-<Attempt row id>`, unique per progress file and never reused, or `selftest-<random>` for a self-test run.
+_Avoid_: Run id, session id
+
+**Teardown**:
+Running a Terraform Lab's `teardown.sh` to destroy an Attempt's AWS resources, when the Attempt is Reset, or left or replaced after it is passed or given up.
+_Avoid_: Cleanup, destroy
+
+**Startup sweep**:
+The deletion at app start of every Track-tagged AWS resource and Terraform state whose AttemptId is not an Active or Starting Attempt in the progress file. Self-test runs are left alone.
+_Avoid_: Garbage collection, reaper
+
 ## Progress
 
 **Review list**:

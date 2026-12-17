@@ -1,14 +1,18 @@
 #!/bin/sh
-# The startup sweep (story 12), run by the backend in a throwaway Terraform sandbox with fresh Lab-role credentials.
+# The startup sweep, run by the backend in a throwaway Terraform sandbox with fresh Lab-role credentials.
 # Arguments: the AttemptIds to keep (the Active and Starting Attempts in this database). Environment: AWS_REGION, STATE_BUCKET.
 # Deletes every resource tagged Track=terraform whose AttemptId tag is not one of them, then the state keys
 # attempts/<AttemptId>/ of every other Attempt, with all versions. Prints each deletion and a summary line.
-# Resources without an AttemptId tag (the bootstrap's carry only Project=tftrack-bootstrap) are never touched.
+# Never touched: resources with no or an empty AttemptId tag (the bootstrap's carry only Project=tftrack-bootstrap),
+# and self-test runs (selftest-<random>), whose step 7 cleans up their own.
 set -u -o pipefail
 keep=" $* "
 deleted=0 failed=0 states=0
 
-kept() { case "$keep" in *" $1 "*) return 0 ;; esac; return 1; }
+skipped() {
+  case "$1" in ""|None|selftest-*) return 0 ;; esac
+  case "$keep" in *" $1 "*) return 0 ;; esac; return 1
+}
 
 # Every version and delete marker in bucket $1 (under prefix $2 when given), 1000 per call.
 delete_versions() {
@@ -17,7 +21,7 @@ delete_versions() {
     while read -r batch; do aws s3api delete-objects --bucket "$1" --delete "$batch" >/dev/null || return 1; done
 }
 
-# One resource by its ARN, with the command for its service. The Lab role allows only these services.
+# One resource by its ARN, with the command for its service. The Lab role allows only these services (and the Resource Groups Tagging API, for the listing).
 delete() {
   case "$1" in
     arn:aws:s3:::*)
@@ -45,7 +49,7 @@ resources=$(aws resourcegroupstaggingapi get-resources --tag-filters Key=Track,V
   --query 'ResourceTagMappingList[].[ResourceARN, Tags[?Key==`AttemptId`].Value | [0]]' --output text) || { echo "GetResources failed"; exit 1; }
 
 while read -r arn attempt; do
-  [ -n "$arn" ] && [ "$attempt" != None ] && ! kept "$attempt" || continue
+  [ -n "$arn" ] && ! skipped "$attempt" || continue
   if delete "$arn"; then echo "deleted $arn (Attempt $attempt)"; deleted=$((deleted + 1))
   else echo "FAILED to delete $arn (Attempt $attempt)"; failed=$((failed + 1)); fi
 done <<EOF
@@ -58,7 +62,7 @@ prefixes=$(aws s3api list-object-versions --bucket "$STATE_BUCKET" --prefix atte
 
 for prefix in $prefixes; do
   attempt=${prefix#attempts/}; attempt=${attempt%/}
-  [ "$prefix" != None ] && ! kept "$attempt" || continue
+  ! skipped "$attempt" || continue # also the "None" of an empty listing
   if delete_versions "$STATE_BUCKET" "$prefix"; then echo "deleted s3://$STATE_BUCKET/$prefix (Attempt $attempt)"; states=$((states + 1))
   else echo "FAILED to delete s3://$STATE_BUCKET/$prefix (Attempt $attempt)"; failed=$((failed + 1)); fi
 done

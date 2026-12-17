@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import type { Db } from './db.ts'
 import { exampleAppDir, type Lab } from './content.ts'
 import type { Isolation, Sandboxes } from './sandbox.ts'
-import { AWS_TRACK, credentialsFile, labCredentials, labEnv, type AwsConfig, type AwsCredentials } from './aws.ts'
+import { AWS_TRACK, credentialsFile, labCredentials, labEnv, type AwsConfig, type EnvKind, type AwsCredentials } from './aws.ts'
 import { Ajv } from 'ajv'
 
 export type AttemptState = 'Starting' | 'Active' | 'Passed' | 'Gave up'
@@ -17,6 +17,8 @@ export type AttemptView = {
   setupFailed?: boolean; setupLog?: string
   /** The last teardown's log, when it failed: this Attempt's AWS resources may still exist. */
   teardownLog?: string
+  /** On Start a new Attempt only: the replaced Attempt's teardown log, when it failed. */
+  replacedTeardownLog?: string
   /** False when a Passed or Gave up Attempt's sandbox is gone (after leaving or a restart). */
   sandbox?: boolean
 }
@@ -56,6 +58,10 @@ export async function runScript(boxes: Sandboxes, box: string, lab: Lab, script:
   return r
 }
 
+const TEARDOWN_TIMEOUT = 180, SWEEP_TIMEOUT = 600
+/** The Attempts the startup sweep keeps: Active, and Starting (a failed or refused setup the Learner returns to). */
+const unfinished = `state in ('Starting', 'Active')`
+
 /** A failed script's log: its output, then why it failed. */
 const failureLog = (r: Awaited<ReturnType<typeof runScript>>, what: string, timeout: number) =>
   `${r.stdout}${r.stderr}\n[${r.timedOut ? `${what} timed out after ${timeout} s` : `${what} exited with code ${r.code}`}]`
@@ -73,8 +79,8 @@ export async function setupLab(boxes: Sandboxes, box: string, lab: Lab, env?: st
 
 /** Run a Terraform Lab's teardown.sh, which destroys the Attempt's AWS resources. Returns its log when it fails, else undefined. */
 export async function teardownLab(boxes: Sandboxes, box: string, lab: Lab, env?: string[]): Promise<string | undefined> {
-  const r = await runScript(boxes, box, lab, 'teardown.sh', 180, env)
-  return r.code === 0 ? undefined : failureLog(r, 'teardown', 180)
+  const r = await runScript(boxes, box, lab, 'teardown.sh', TEARDOWN_TIMEOUT, env)
+  return r.code === 0 ? undefined : failureLog(r, 'teardown', TEARDOWN_TIMEOUT)
 }
 
 /** Run check.sh and parse its results. */
@@ -103,6 +109,8 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
     const { lastInsertRowid } = db.prepare(`insert into attempts (lab_id, state, started_at) values (?, 'Starting', ?)`).run(lab.id, now())
     return build(get(Number(lastInsertRowid))!, lab)
   }
+  /** An Attempt's row and its Lab, either undefined when gone. */
+  const rowAndLab = (id: number) => { const row = get(id); return { row, lab: row && labs.get(row.lab_id) } }
   const setState = (id: number, state: AttemptState) => db.prepare('update attempts set state = ? where id = ?').run(state, id)
 
   const install = (db.prepare('select id from install').get() as { id: string }).id
@@ -116,12 +124,12 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
     if (r.code !== 0) throw new Error(`writing the AWS credentials into the sandbox failed: ${r.stderr}`)
   }
   /** Rewrite a running Terraform sandbox's credentials: before Check (and teardown), and every 45 min. */
-  async function refreshCredentials(id: number, lab: Lab, box: string) {
+  async function rewriteCredentials(id: number, lab: Lab, box: string) {
     const c = await credentials(id, lab)
     if (c) await putCredentials(box, c)
   }
   /** The per-Attempt environment of a Terraform Attempt's execs; none for other Tracks. */
-  const env = (id: number, lab: Lab, script: boolean) => lab.track === AWS_TRACK && aws ? labEnv(aws, attemptId(id), script) : undefined
+  const env = (id: number, lab: Lab, kind: EnvKind) => lab.track === AWS_TRACK && aws ? labEnv(aws, attemptId(id), kind) : undefined
 
   /**
    * teardown.sh in the Attempt's running sandbox, with fresh credentials; Terraform Attempts only. A failure (credentials included)
@@ -131,8 +139,8 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
     if (lab.track !== AWS_TRACK) return
     let failed: string | undefined
     try {
-      await refreshCredentials(id, lab, box)
-      failed = await teardownLab(boxes, box, lab, env(id, lab, true))
+      await rewriteCredentials(id, lab, box)
+      failed = await teardownLab(boxes, box, lab, env(id, lab, 'script'))
     } catch (e) { failed = (e as Error).message }
     db.prepare('update attempts set teardown_log = ? where id = ?').run(failed ?? null, id)
     if (failed !== undefined) warn(`Teardown failed for Attempt ${attemptId(id)} (${lab.track}/${lab.id}); its AWS resources may still exist:\n${failed}`)
@@ -147,7 +155,7 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
     await boxes.destroy(row.id)
     const box = await boxes.create(row.id, lab.track)
     if (creds) await putCredentials(box, creds)
-    const setupLog = await setupLab(boxes, box, lab, env(row.id, lab, true))
+    const setupLog = await setupLab(boxes, box, lab, env(row.id, lab, 'script'))
     if (setupLog !== undefined) return view(row, { setupFailed: true, setupLog })
     const copy = db.prepare('select files from file_copies where attempt_id = ? and taken_at > ? order by id desc limit 1').get(row.id, row.reset_at ?? '') as { files: string } | undefined
     // Only files that are still editor files: the Attempt continues on the Lab's current content.
@@ -165,7 +173,7 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
   async function leaveOthers(keep?: number) {
     for (const b of await boxes.list()) {
       if (b.attemptId === keep) continue
-      const row = get(b.attemptId), lab = row && labs.get(row.lab_id)
+      const { row, lab } = rowAndLab(b.attemptId)
       if (b.running && row?.state === 'Active' && lab) await saveCopy(row.id, lab, b.id)
       // A finished Attempt's AWS resources go with its sandbox. An Active one's wait for the Learner's return.
       if (b.running && (row?.state === 'Passed' || row?.state === 'Gave up') && lab) await teardown(row.id, lab, b.id)
@@ -204,9 +212,9 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
 
     /** Stream check.sh into /run/lab, run it in /lab, delete it, and parse its results. All passing moves Active to Passed. */
     async check(id: number, lab: Lab, box: string): Promise<CheckView> {
-      await refreshCredentials(id, lab, box)
+      await rewriteCredentials(id, lab, box)
       await saveCopy(id, lab, box)
-      const { results, error, log } = await runCheck(boxes, box, lab, env(id, lab, true))
+      const { results, error, log } = await runCheck(boxes, box, lab, env(id, lab, 'script'))
       let row = get(id)!
       if (!error && row.state === 'Active' && results.every((c) => c.pass)) {
         db.prepare(`update attempts set state = 'Passed', ended_at = ? where id = ?`).run(now(), id)
@@ -233,15 +241,15 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
 
     /** The terminal's environment for an Attempt. */
     terminalEnv(id: number) {
-      const row = get(id), lab = row && labs.get(row.lab_id)
-      return (lab && env(id, lab, false)) ?? []
+      const { lab } = rowAndLab(id)
+      return (lab && env(id, lab, 'terminal')) ?? []
     },
 
     /** Fresh credentials into every running Terraform sandbox. */
     async refreshCredentials() {
       for (const b of await boxes.list()) {
-        const row = get(b.attemptId), lab = row && labs.get(row.lab_id)
-        if (b.running && lab) await refreshCredentials(b.attemptId, lab, b.id)
+        const { lab } = rowAndLab(b.attemptId)
+        if (b.running && lab) await rewriteCredentials(b.attemptId, lab, b.id)
       }
     },
 
@@ -249,27 +257,32 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
     leaveAll: () => leaveOthers(),
 
     /**
-     * The startup sweep (story 12): `script` (sweep.sh) in a throwaway Terraform sandbox with fresh credentials, given the AttemptIds to keep
+     * The startup sweep: `script` (sweep.sh) in a throwaway Terraform sandbox with fresh credentials, given the AttemptIds to keep
      * as arguments. It deletes every Track-tagged resource and state key of any other Attempt. Returns its output; throws on failure.
      * Starting Attempts are kept too: like Active ones, they are the Lab's unfinished Attempt and the Learner returns to them.
      */
     async sweep(script: string) {
-      const keep = (db.prepare(`select id from attempts where state in ('Starting', 'Active') order by id`).all() as { id: number }[]).map((r) => attemptId(r.id))
+      const keep = (db.prepare(`select id from attempts where ${unfinished} order by id`).all() as { id: number }[]).map((r) => attemptId(r.id))
       const creds = await labCredentials(aws, `${install}-sweep`)
       const box = await boxes.create(0, AWS_TRACK) // 0: no Attempt row has it, and leaving destroys it like any other sandbox
       try {
         await putCredentials(box, creds)
         await boxes.putFile(box, '/run/sweep.sh', readFileSync(script))
-        const r = await boxes.run(box, ['sh', '/run/sweep.sh', ...keep], { workdir: '/run', timeoutSeconds: 600, env: [`AWS_REGION=${aws!.region}`, `STATE_BUCKET=${aws!.stateBucket}`] })
-        if (r.code !== 0) throw new Error(failureLog(r, 'sweep.sh', 600))
+        const r = await boxes.run(box, ['sh', '/run/sweep.sh', ...keep], { workdir: '/run', timeoutSeconds: SWEEP_TIMEOUT, env: [`AWS_REGION=${aws!.region}`, `STATE_BUCKET=${aws!.stateBucket}`] })
+        if (r.code !== 0) throw new Error(failureLog(r, 'sweep.sh', SWEEP_TIMEOUT))
+        // Their resources are gone now, so their pages stop warning.
+        db.prepare(`update attempts set teardown_log = null where not (${unfinished})`).run()
         return r.stdout
       } finally { await boxes.destroy(0) }
     },
 
     /** Start a new Attempt; the caller checks the latest one is Passed or Gave up. Its sandbox goes: only one runs at a time. */
     async startNew(lab: Lab): Promise<AttemptView> {
+      const last = latest(lab.id)
       await leaveOthers()
-      return newAttempt(lab)
+      const replaced = last && get(last.id)!.teardown_log
+      const view = await newAttempt(lab)
+      return replaced ? { ...view, replacedTeardownLog: replaced } : view
     },
 
     /**
