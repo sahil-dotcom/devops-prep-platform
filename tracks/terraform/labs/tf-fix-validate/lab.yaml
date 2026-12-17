@@ -1,0 +1,13 @@
+id: tf-fix-validate
+title: Make the configuration validate
+track: terraform
+level: beginner
+kind: break-and-fix
+exampleApp: false
+editorFiles: [main.tf, variables.tf]
+hints:
+  - "Start with terraform validate in the terminal: it lists every error with its file and line. Fix one, run it again, and repeat. terraform fmt fixes the layout for you."
+  - "\"Reference to undeclared input variable\": compare the name in main.tf with the variables declared in variables.tf. A misspelled name is still a misspelled name."
+  - "\"Incorrect attribute value type\": read_capacity is a number of capacity units, not a word. The table should stay PROVISIONED with 1 read and 1 write unit, which is free."
+  - "\"Invalid for_each argument\": for_each takes a map or a set of strings, because each instance needs a unique, stable key. A list has neither: wrap it in toset(), or make the variable a set(string)."
+  - "Do not apply. Check runs fmt -check, validate and plan, and wants the plan to create exactly one queue and one table."

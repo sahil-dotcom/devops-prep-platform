@@ -1,0 +1,13 @@
+id: tf-provider-pinning
+title: Pin the provider and lock it for two platforms
+track: terraform
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: [versions.tf, .terraform.lock.hcl]
+hints:
+  - "In versions.tf, version = \"~> 3.6\" for hashicorp/random. The ~> operator lets only the last number given grow: ~> 3.6 allows 3.6, 3.7 and every later 3.x, but never 4.0."
+  - "Run terraform init after changing versions.tf. It keeps the version already in the lock file when the new constraint allows it, and rewrites the constraints line. Without -upgrade it never moves to a newer version."
+  - "terraform init records only the checksum of the package it installed, which is the one for this machine, linux_amd64. A Mac with an Apple chip needs darwin_arm64's: terraform providers lock -platform=linux_amd64 -platform=darwin_arm64 hashicorp/random fetches both from the registry."
+  - "Name hashicorp/random at the end of providers lock: the AWS provider is already locked for both platforms, and fetching it again downloads hundreds of megabytes."
+  - "Try what CI runs: terraform init -lockfile=readonly. It fails instead of changing the lock file, so a lock file that does not match versions.tf is caught."
