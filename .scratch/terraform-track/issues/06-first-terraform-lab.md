@@ -16,3 +16,7 @@ Source: [the Terraform Track spec](../spec.md), "Checks" and the syllabus; resea
 - [ ] Settle **[unverified]**: `bucket_namespace` in the pinned AWS provider; else use `bucket_prefix = "tftrack-first-"`
 - [ ] Measured and noted: setup, Check and teardown times on real AWS
 - [ ] By hand on the real app: pass the Lab, leave it, and confirm with `aws resourcegroupstaggingapi get-resources --tag-filters Key=AttemptId,Values=<id>` that nothing remains
+
+## Comments
+
+**2026-12-17, Claude:** spec change, see ticket 15 and the spec's "State" section: the bootstrap creates no state bucket; Labs use local state saved with the Attempt; only `tf-remote-backend`, `tf-stale-lock` and `tf-secret-leak` use a bucket the Learner creates and deletes from the Terraform Track page. So the shared starting files have no `backend.tf` and `setup.sh` runs a plain `terraform init`; the `teardown.sh` pattern deletes state objects only for `stateBucket` Labs. `tf-first-bucket` uses local state.

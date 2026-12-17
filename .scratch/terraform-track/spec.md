@@ -14,7 +14,7 @@ A Terraform Track in the existing app, with 12 Labs and 31 Interview Questions a
 
 - **A Terraform sandbox image** with `terraform`, the AWS CLI and `jq`, and the pinned providers preloaded. The backend picks it by Track id in code.
 - **Real AWS access** through a Lab role in a dedicated sandbox account. The backend assumes the role and hands the sandbox short-lived credentials. No access key is ever written to the repo or a Lab file.
-- **A one-time AWS bootstrap**, itself a small Terraform configuration in the repo. It creates the Lab role, its guardrails, a budget, and the state bucket.
+- **A one-time AWS bootstrap**, itself a small Terraform configuration in the repo. It creates the Lab role, its guardrails and a budget. It creates no state bucket (2026-12-17, see "State").
 - **Cleanup**: a `teardown.sh` in every Terraform Lab, run when an Attempt ends or is Reset. A tag sweep at startup removes anything still left behind.
 
 This Track needs internet. It is the one exception to the MVP's "works offline once the mirror is warm" and "no paid cloud" rules.
@@ -35,7 +35,8 @@ These add to the MVP's 64 stories; those still apply.
 
 6. As the Learner, I want `terraform` and `aws` to just work in the terminal, with credentials that stay valid for as long as I work, so that I never paste keys.
 7. As the Learner, I want every resource my Lab creates tagged with the Track and my Attempt, without writing tag code, so that cleanup can always find it.
-8. As the Learner, I want my Terraform state kept in the state bucket, not in the sandbox, so that opening another Lab or a Reset never orphans real resources.
+8. As the Learner, I want my Terraform state to survive leaving a Lab and coming back, so that opening another Lab never orphans real resources. It stays on my machine, not in S3, so that nothing in AWS stands between Labs.
+8a. As the Learner, I want a button on the Terraform Track page that creates the S3 state bucket, and one that deletes it, so that the bucket exists only while I do the three Labs that teach S3 state (`tf-remote-backend`, `tf-stale-lock`, `tf-secret-leak`).
 9. As the Learner, I want `.tf` files flagged as I type (tflint, bundled ruleset), with line and column, in the same results list as other linters, so that I catch mistakes before `plan`.
 
 ### Cleanup and cost
@@ -58,10 +59,9 @@ These add to the MVP's 64 stories; those still apply.
 - `tracks/terraform/bootstrap/` holds a small Terraform configuration that the Learner applies once with admin credentials. It creates:
   - the **Lab role**, trusted by the Learner's Identity Center role, maximum session 1 h;
   - its **policy**, also attached as its **permissions boundary**. It allows only S3 (buckets `tftrack-*`), DynamoDB, SQS, SNS, SSM, the Resource Groups Tagging API and `sts:GetCallerIdentity`. It is scoped by resource name (`tftrack-*`), not by tag conditions: names behave the same for every action in these services, while tag conditions differ per service and action (ticket 01). Every Lab resource is named `tftrack-*`. Everything is denied when `aws:RequestedRegion` is not the Track region, with a `NotAction` exemption for global services. There are no IAM writes (research Part 4.2);
-  - the **state bucket** (versioned, private, `tftrack-state-*`);
   - a **budget** of about USD 5 with an email alert, and a budget action that attaches a deny policy to the Lab role.
 - An optional SCP with the same region deny, plus denies on EC2, NAT, RDS, KMS `CreateKey` and Secrets Manager `CreateSecret`, if the account is in an Organization. It is documented in the README, not applied by the bootstrap.
-- `.env` gains `AWS_PROFILE` (the Learner's base profile), `TFTRACK_ACCOUNT_ID`, `TFTRACK_REGION` (default `us-east-1`), `TFTRACK_ROLE_ARN` and `TFTRACK_STATE_BUCKET`. These are bootstrap outputs, not secrets.
+- `.env` gains `AWS_PROFILE` (the Learner's base profile), `TFTRACK_ACCOUNT_ID`, `TFTRACK_REGION` (default `us-east-1`), and `TFTRACK_ROLE_ARN`. These are bootstrap outputs, not secrets. The state bucket's name is derived, not configured (see "State").
 
 ### Credentials
 - The app container mounts the host's `~/.aws` read-only. The backend uses the AWS SDK for JavaScript (`@aws-sdk/client-sts` and `@aws-sdk/credential-providers`, the only new dependencies) to call `AssumeRole` on the Lab role, with session name `attempt-<AttemptId>` and 3600 s duration.
@@ -69,7 +69,7 @@ These add to the MVP's 64 stories; those still apply.
 - Credentials go into the sandbox as the file `/root/.aws/credentials` (mode 600), not as environment variables. A role assumed from an Identity Center session is chained, so it lasts at most 1 h, and a running shell's environment cannot be refreshed. The backend rewrites the file before setup, Check and teardown, and every 45 min while the sandbox exists. The file lives only in the throwaway sandbox. It is never an editor file and never in a saved copy.
 - Per-Attempt environment, set on every exec (terminal, setup, check, teardown):
   - `AWS_REGION`;
-  - `TF_VAR_attempt`, `TF_VAR_account_id`, `TF_VAR_state_bucket`;
+  - `TF_VAR_attempt`, `TF_VAR_account_id`, `TF_VAR_state_bucket` (the derived name, set whether or not the bucket exists);
   - `TF_AWS_DEFAULT_TAGS_Track=terraform` and `TF_AWS_DEFAULT_TAGS_AttemptId=<AttemptId>`;
   - `TF_IN_AUTOMATION=1` for scripts only.
 - **AttemptId** is `<install id>-<attempt row id>`. The install id is a random value stored in SQLite when the file is created, so deleting the progress file never makes a new Attempt reuse an old state key or tag.
@@ -84,17 +84,26 @@ These add to the MVP's 64 stories; those still apply.
 - Sandboxes stay on `labnet`, an ordinary bridge with outbound internet.
 
 ### Lab folder and script contract (additions)
-- A Terraform Lab folder adds `teardown.sh`. The Lab loader requires it for Labs in the `terraform` Track. `lab.yaml` is unchanged.
-- `teardown.sh` is streamed in and run like `setup.sh`: as root, in `/lab`, with a 180 s timeout. Its default body runs `terraform destroy -auto-approve -input=false` in each root, then deletes every version of the Attempt's state objects. Labs that leave resources outside state on purpose (L8, L9) also delete them by tag. It must succeed when nothing exists.
+- A Terraform Lab folder adds `teardown.sh`. The Lab loader requires it for Labs in the `terraform` Track. `lab.yaml` gains one optional field, `stateBucket: true`, for the three Labs that use the state bucket.
+- `teardown.sh` is streamed in and run like `setup.sh`: as root, in `/lab`, with a 180 s timeout. Its default body runs `terraform destroy -auto-approve -input=false` in each root, then, for a Lab that uses the state bucket, deletes every version of the Attempt's state objects. Labs that leave resources outside state on purpose (L8, L9) also delete them by tag. It must succeed when nothing exists.
 - **When teardown runs:**
   - before setup reruns on Reset;
   - before the sandbox is destroyed when a Passed or Gave up Attempt is left or replaced by a new Attempt.
 
-  Leaving an Active Attempt does not tear down: its resources wait for the Learner's return. They cost nothing within the free limits, and state is in S3.
+  Leaving an Active Attempt does not tear down: its resources wait for the Learner's return. They cost nothing within the free limits, and their state is saved with the Attempt's files (see "State").
 - **Teardown failures** are recorded on the Attempt, shown with their log in the results column, and written to the startup log. They never change Passed or Gave up.
-- **Startup sweep:** `tracks/terraform/sweep.sh` runs in a Terraform sandbox. It calls `GetResources` for `Track=terraform`, deletes every resource whose `AttemptId` is not an Active or Starting Attempt in this database, and removes the matching `attempts/<AttemptId>/` state keys with all versions. Starting Attempts are kept because the Learner returns to them after a failed or refused setup (approved 2026-12-17). It never touches `selftest-*` AttemptIds (self-test's step 7 cleans those up) or resources with no or an empty `AttemptId` tag. After it succeeds, the swept Attempts' teardown failures are cleared. It runs only when the Track has Labs and credentials are configured. It logs what it deleted.
+- **Startup sweep:** `tracks/terraform/sweep.sh` runs in a Terraform sandbox. It calls `GetResources` for `Track=terraform`, deletes every resource whose `AttemptId` is not an Active or Starting Attempt in this database, and, when the state bucket exists, removes the matching `attempts/<AttemptId>/` state keys with all versions. Starting Attempts are kept because the Learner returns to them after a failed or refused setup (approved 2026-12-17). It never touches `selftest-*` AttemptIds (self-test's step 7 cleans those up) or resources with no or an empty `AttemptId` tag. After it succeeds, the swept Attempts' teardown failures are cleared. It runs only when the Track has Labs and credentials are configured. It logs what it deleted.
 - Setup must be idempotent, because it reruns on return to an Active Attempt. On first run it writes a `suffix` (AttemptId plus 4 random hex characters) into `terraform.auto.tfvars`, so a Reset never reuses a name. SQS refuses a deleted queue's name for 60 s.
-- Every Lab except L7 ships a `backend.tf` that is not an editor file. `setup.sh` runs `terraform init -backend-config=bucket=$TF_VAR_state_bucket -backend-config=key=attempts/$TF_VAR_attempt/terraform.tfstate`, with `use_lockfile = true`.
+- Labs use local state by default (see "State"): no `backend.tf`, and `setup.sh` runs a plain `terraform init`. The three state-bucket Labs mark themselves with `stateBucket: true` in `lab.yaml`. L10 and L11 ship a `backend.tf` that is not an editor file, and their `setup.sh` runs `terraform init -backend-config=bucket=$TF_VAR_state_bucket -backend-config=key=attempts/$TF_VAR_attempt/terraform.tfstate`, with `use_lockfile = true`. L7 starts on local state and the Learner writes the backend.
+
+### State (changed 2026-12-17: the Learner does not want a standing S3 bucket)
+- **Local state** for every Lab except the three below. `terraform.tfstate` stays in the Attempt's `/lab`. Every `terraform.tfstate` under `/lab` is saved with the Attempt's copies, like the editor files, and put back before `setup.sh` reruns when the sandbox is rebuilt. It is never an editor file. Teardown runs while the sandbox still holds it.
+- **The state bucket** `tftrack-state-<account>-<region>` is used only by `tf-remote-backend`, `tf-stale-lock` and `tf-secret-leak`. The bootstrap does not create it. The Terraform Track page has **Create state bucket** and **Delete state bucket** buttons:
+  - Create runs the AWS CLI in a throwaway Terraform sandbox with Lab-role credentials, like the sweep: the bucket, versioning, and the tag `Project=tftrack-state` (never `AttemptId`, so the sweep never matches it). It succeeds when the bucket already exists.
+  - Delete is refused while one of those three Labs has an Active or Starting Attempt. Otherwise it deletes every object version and delete marker, then the bucket.
+  - The app records in SQLite whether it created the bucket, so the page needs no AWS call to show which button applies. The buttons themselves check AWS.
+- Opening one of the three Labs while the bucket does not exist is refused (409) with "Create the state bucket on the Terraform Track page first". Its Lab page says why.
+- The Lab role keeps `s3:*` on `tftrack-*` buckets, so it can create and delete the bucket. The bootstrap's deny on deleting the state bucket goes.
 
 ### Checks
 - Same `Result` lines and `r()` helper as the Docker Track. The shared helpers are in research Part 3.0:
@@ -211,6 +220,7 @@ Approved on 2026-12-14: each default below holds.
 4. **Standalone account vs an account in an Organization.** The spec documents the SCP but does not apply it.
 5. **Budget of USD 5,** with a deny action on the Lab role.
 6. **Leaving an Active Attempt keeps its AWS resources.** The alternative is to tear down on every leave and recreate on return, which is slower but leaves nothing running.
+7. **Local state, and a state bucket only on demand** (decided 2026-12-17, replacing "the bootstrap creates the state bucket"). The Learner does not want a standing S3 bucket. Labs keep state in the sandbox, saved with the Attempt's copies; the three Labs that teach S3 state use a bucket the Learner creates and deletes from the Terraform Track page. Alternative considered: each of those Labs' `setup.sh` creates its own bucket and `teardown.sh` deletes it, with no buttons. The Learner chose the buttons.
 
 ## Further Notes
 
