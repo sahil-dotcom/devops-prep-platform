@@ -248,6 +248,24 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
     /** Leave every sandbox, saving Active Attempts' files: on shutdown, and at startup for sandboxes left by a crash. */
     leaveAll: () => leaveOthers(),
 
+    /**
+     * The startup sweep (story 12): `script` (sweep.sh) in a throwaway Terraform sandbox with fresh credentials, given the AttemptIds to keep
+     * as arguments. It deletes every Track-tagged resource and state key of any other Attempt. Returns its output; throws on failure.
+     * Starting Attempts are kept too: like Active ones, they are the Lab's unfinished Attempt and the Learner returns to them.
+     */
+    async sweep(script: string) {
+      const keep = (db.prepare(`select id from attempts where state in ('Starting', 'Active') order by id`).all() as { id: number }[]).map((r) => attemptId(r.id))
+      const creds = await labCredentials(aws, `${install}-sweep`)
+      const box = await boxes.create(0, AWS_TRACK) // 0: no Attempt row has it, and leaving destroys it like any other sandbox
+      try {
+        await putCredentials(box, creds)
+        await boxes.putFile(box, '/run/sweep.sh', readFileSync(script))
+        const r = await boxes.run(box, ['sh', '/run/sweep.sh', ...keep], { workdir: '/run', timeoutSeconds: 600, env: [`AWS_REGION=${aws!.region}`, `STATE_BUCKET=${aws!.stateBucket}`] })
+        if (r.code !== 0) throw new Error(failureLog(r, 'sweep.sh', 600))
+        return r.stdout
+      } finally { await boxes.destroy(0) }
+    },
+
     /** Start a new Attempt; the caller checks the latest one is Passed or Gave up. Its sandbox goes: only one runs at a time. */
     async startNew(lab: Lab): Promise<AttemptView> {
       await leaveOthers()

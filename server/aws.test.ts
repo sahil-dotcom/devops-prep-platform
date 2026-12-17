@@ -58,8 +58,9 @@ test('a Terraform Attempt gets a mode 600 credentials file and the per-Attempt e
   assert.equal(res.statusCode, 200, res.body)
   const attempt = res.json()
   assert.equal(attempt.state, 'Active', res.body)
-  assert.match(aws.sessions[0], /^attempt-[0-9a-f]{8}-1$/, 'session name attempt-<install id>-<attempt row id>')
-  const attemptId = aws.sessions[0].slice('attempt-'.length)
+  // Session 0 is the startup sweep's.
+  assert.match(aws.sessions[1], /^attempt-[0-9a-f]{8}-1$/, 'session name attempt-<install id>-<attempt row id>')
+  const attemptId = aws.sessions[1].slice('attempt-'.length)
 
   const ws = await app.injectWS(`/api/attempts/${attempt.id}/terminal`, { headers: { host: 'localhost' } })
   t.after(() => ws.terminate())
@@ -75,13 +76,13 @@ test('a Terraform Attempt gets a mode 600 credentials file and the per-Attempt e
   assert.doesNotMatch(out, /AWS_ACCESS_KEY_ID|AWS_SESSION_TOKEN/, 'credentials are a file, not environment variables')
   assert.match(out, new RegExp(`automation=1 attempt=${attemptId}`), 'setup got the script environment')
   assert.match(out, /creds 600/, 'the credentials file was written before setup')
-  assert.match(out, /AKIAFAKE00000001/, 'the AWS CLI reads the file')
+  assert.match(out, /AKIAFAKE00000002/, 'the AWS CLI reads the file')
   assert.deepEqual((await app.inject(`/api/attempts/${attempt.id}/files`)).json(), { 'main.tf': '# empty\n' }, 'the credentials are not an editor file')
 
   const check = (await app.inject({ method: 'POST', url: `/api/attempts/${attempt.id}/check` })).json()
   assert.deepEqual(check.results.map((r: { pass: boolean }) => r.pass), [true], check.log)
-  assert.equal(aws.sessions.length, 2, 'Check writes fresh credentials first')
-  assert.ok(aws.sessions.every((s) => s === aws.sessions[0]))
+  assert.equal(aws.sessions.length, 3, 'Check writes fresh credentials first')
+  assert.equal(aws.sessions[2], aws.sessions[1])
 })
 
 test('the credentials file is rewritten every 45 minutes while the sandbox exists', async (t) => {
@@ -98,13 +99,13 @@ test('the credentials file is rewritten every 45 minutes while the sandbox exist
     for await (const b of stream) out.push(b)
     return /aws_access_key_id\s*=\s*(\S+)/.exec(Buffer.concat(out).toString())?.[1]
   }
-  assert.equal(await keyId(), 'AKIAFAKE00000001')
+  assert.equal(await keyId(), 'AKIAFAKE00000002') // 1 went to the startup sweep
   t.mock.timers.tick(44 * 60_000)
   await sleep(500)
-  assert.equal(await keyId(), 'AKIAFAKE00000001', 'not before 45 minutes')
+  assert.equal(await keyId(), 'AKIAFAKE00000002', 'not before 45 minutes')
   t.mock.timers.tick(60_000)
-  for (let i = 0; i < 50 && (await keyId()) === 'AKIAFAKE00000001'; i++) await sleep(100)
-  assert.equal(await keyId(), 'AKIAFAKE00000002')
+  for (let i = 0; i < 50 && (await keyId()) === 'AKIAFAKE00000002'; i++) await sleep(100)
+  assert.equal(await keyId(), 'AKIAFAKE00000003')
 })
 
 test('a Terraform Attempt is refused when the role is in another account, or AWS is not set up', async (t) => {
@@ -142,7 +143,7 @@ test('deleting the SQLite file gives a new install id, so AttemptIds are never r
   t.after(() => again.close())
   await again.ready()
   assert.equal((await open(again)).json().state, 'Active')
-  const [first, second] = aws.sessions
+  const [, first, , second] = aws.sessions // each start's sweep, then the Attempt
   assert.match(second, /-1$/, 'the same attempt row id')
   assert.notEqual(first, second)
 })
@@ -168,9 +169,9 @@ test('Reset runs teardown first, with the script environment and fresh credentia
   assert.equal((await failTeardown(app, attempt.id)).statusCode, 204)
   const reset = (await app.inject({ method: 'POST', url: `/api/attempts/${attempt.id}/reset` })).json()
   assert.equal(reset.state, 'Passed')
-  const attemptId = aws.sessions[0].slice('attempt-'.length)
-  // Session 3: open and Check took the first two. It saw the Learner's main.tf, so it ran before setup rewrote it.
-  assert.match(reset.teardownLog, new RegExp(`teardown ran: attempt=${attemptId} automation=1 aws_access_key_id = AKIAFAKE00000003`))
+  const attemptId = aws.sessions[1].slice('attempt-'.length)
+  // Session 4: the startup sweep, open and Check took the first three. It saw the Learner's main.tf, so it ran before setup rewrote it.
+  assert.match(reset.teardownLog, new RegExp(`teardown ran: attempt=${attemptId} automation=1 aws_access_key_id = AKIAFAKE00000004`))
   assert.match(reset.teardownLog, /\[teardown exited with code 1\]/)
   assert.equal(reset.setupFailed, undefined)
 
@@ -210,4 +211,55 @@ test('starting a new Attempt runs teardown for the Gave up one it replaces', asy
   const old = (await app.inject(`/api/attempts/${attempt.id}`)).json()
   assert.equal(old.state, 'Gave up')
   assert.match(old.teardownLog, /teardown ran: .*\[teardown exited with code 1\]/s)
+})
+
+/** The app again on another app's files, with its info and warn messages recorded from startup on: that is where the sweep reports. */
+async function restart(t: TestContext, { dbPath, contentDir, instance }: { dbPath: string; contentDir: string; instance: string }, aws?: AppOptions['aws']) {
+  const app = buildApp({ dbPath, contentDir, instance, aws })
+  t.after(() => app.close())
+  const logs: string[] = []
+  for (const level of ['info', 'warn'] as const) t.mock.method(app.log, level, (msg: unknown) => { logs.push(String(msg)) })
+  await app.ready()
+  return { app, logs: () => logs.filter((l) => l.startsWith('Startup sweep')) }
+}
+
+test('the startup sweep is skipped without AWS or without Terraform Labs, and a refused sweep does not stop the app', async (t) => {
+  const first = await tfApp(t, {})
+  await first.app.close()
+  const unset = await restart(t, first)
+  assert.deepEqual(unset.logs(), ['Startup sweep skipped: AWS is not configured'])
+
+  const aws = fakeAws()
+  await testApp(t, { aws: awsOptions(aws.assumeRole) }) // the MVP fixture Tracks: no terraform Labs
+  assert.deepEqual(aws.sessions, [], 'no credentials asked for, so no sweep')
+
+  const wrong = await restart(t, first, awsOptions(fakeAws('999988887777').assumeRole))
+  assert.equal(wrong.logs().length, 1)
+  assert.match(wrong.logs()[0], /^Startup sweep failed\b.*999988887777/s)
+  assert.equal((await wrong.app.inject('/api/health')).statusCode, 200)
+})
+
+test('the startup sweep runs in a Terraform sandbox with fresh credentials, given exactly the Active and Starting AttemptIds', async (t) => {
+  const aws = fakeAws()
+  let refuse = false
+  const assumeRole: AssumeRole = async (session) => { if (refuse) throw new Error('refused once'); return aws.assumeRole(session) }
+  const first = await tfApp(t, { aws: awsOptions(assumeRole) })
+  const { app } = first
+  const install = aws.sessions[0].match(/^attempt-([0-9a-f]{8})-sweep$/)?.[1]
+  assert.ok(install, `the first session is the sweep's: ${aws.sessions[0]}`)
+  const passed = (await open(app)).json()
+  assert.equal((await app.inject({ method: 'POST', url: `/api/attempts/${passed.id}/check` })).json().attempt.state, 'Passed')
+  const gaveUp = (await app.inject({ method: 'POST', url: '/api/labs/fixture-tf/attempts/new' })).json()
+  assert.equal((await app.inject({ method: 'POST', url: `/api/attempts/${gaveUp.id}/give-up` })).json().state, 'Gave up')
+  const active = (await app.inject({ method: 'POST', url: '/api/labs/fixture-tf/attempts/new' })).json()
+  assert.equal(active.state, 'Active')
+  refuse = true // the row stays in Starting, as after an expired sign-in
+  assert.equal((await app.inject({ method: 'POST', url: '/api/labs/fixture-tf-other/attempts' })).statusCode, 409)
+  refuse = false
+  await app.close()
+
+  const before = aws.sessions.length
+  const { logs } = await restart(t, first, awsOptions(assumeRole))
+  assert.equal(aws.sessions[before], `attempt-${install}-sweep`)
+  assert.deepEqual(logs(), [`Startup sweep: keep=${install}-${active.id} ${install}-${active.id + 1} region=us-east-1 bucket=tftrack-state-test aws_access_key_id = AKIAFAKE${String(before + 1).padStart(8, '0')}`])
 })

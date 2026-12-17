@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import Fastify, { type FastifyReply } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import fastifyWebsocket from '@fastify/websocket'
@@ -9,7 +10,7 @@ import { sandboxes, type Isolation } from './sandbox.ts'
 import { attempts as attemptsModel, type AttemptState } from './attempts.ts'
 import { validate } from './validate.ts'
 import { answers as answersModel, loadQuestions } from './questions.ts'
-import { Refused, type AwsConfig } from './aws.ts'
+import { AWS_TRACK, Refused, type AwsConfig } from './aws.ts'
 
 export type AppOptions = {
   dbPath: string
@@ -24,7 +25,8 @@ export type AppOptions = {
 
 export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', webRoot, aws }: AppOptions) {
   const db = openDb(dbPath)
-  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } })
+  // No 10 s limit on startup: onReady runs teardown.sh for a crash's sandboxes and the sweep, each in a sandbox.
+  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' }, pluginTimeout: 0 })
   const allLabs = loadLabs(contentDir, (msg) => app.log.warn(msg))
   // Only verified Labs reach the API. Startup recomputes hashes but never runs self-test.
   const labs = new Map([...allLabs].filter(([id, lab]) => {
@@ -51,7 +53,15 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
   })
   // Save the Learner's files before sandboxes go. A failure is logged, not fatal: the app must still start and stop.
   const leaveAll = () => attempts.leaveAll().catch((e) => app.log.warn(`could not save an Attempt's files: ${e.message}`))
-  app.addHook('onReady', async () => { await leaveAll(); await boxes.cleanup() })
+  // After both, so a crash's sandboxes are torn down first. Awaited: a Lab opened mid-sweep would create resources it cannot see, and destroy its sandbox.
+  async function sweep() {
+    if (![...allLabs.values()].some((l) => l.track === AWS_TRACK)) return
+    if (!aws) return app.log.info('Startup sweep skipped: AWS is not configured')
+    try {
+      for (const line of (await attempts.sweep(join(contentDir, AWS_TRACK, 'sweep.sh'))).split('\n')) if (line) app.log.info(`Startup sweep: ${line}`)
+    } catch (e) { app.log.warn(`Startup sweep failed; Track-tagged AWS resources may be left behind: ${(e as Error).message}`) }
+  }
+  app.addHook('onReady', async () => { await leaveAll(); await boxes.cleanup(); await sweep() })
   // A role chained from an Identity Center session lasts at most 1 h, and a running shell's environment cannot be refreshed: so a file, every 45 min.
   const refresh = setInterval(() => attempts.refreshCredentials().catch((e) => app.log.warn(`could not refresh AWS credentials: ${e.message}`)), 45 * 60_000)
   app.addHook('onClose', async () => { clearInterval(refresh); await leaveAll(); await boxes.cleanup(); db.close() })

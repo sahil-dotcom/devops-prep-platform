@@ -106,6 +106,8 @@ The Terraform Track runs against a real AWS account that you own (see `docs/adr/
 
 When your sign-in expires, the app says so when you open a Terraform Lab or press Check. Run `aws sso login --profile tftrack-admin` again.
 
+At every start, the app deletes the Lab resources and Terraform state in the sandbox account of every Attempt that is not in progress in its progress file, and lists them in its log. Each Attempt's resources are tagged with its id, so this catches anything a crash or a deleted progress file left behind. So use the sandbox account with one copy of the app only, and do not start the app while `npm run selftest` runs. If your sign-in has expired at startup, the log says the sweep failed. It runs again at the next start.
+
 ## Progress
 
 Progress is one SQLite file, `data/progress.db`. Docker creates `data/` as root, so resetting needs sudo:
