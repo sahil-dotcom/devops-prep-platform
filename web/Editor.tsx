@@ -67,7 +67,7 @@ export function Editor({ attemptId, files, ref, onLint }: { attemptId: number; f
     if (!m) return
     const run = (s.lintRun.get(p) ?? 0) + 1
     s.lintRun.set(p, run)
-    const others = isWorkflow(p) ? files.filter((f) => f !== p).map((f) => ({ path: f, content: model(f)?.getValue() ?? '' })) : undefined
+    const others = isWorkflow(p) || isAction(p) ? files.filter((f) => f !== p).map((f) => ({ path: f, content: model(f)?.getValue() ?? '' })) : undefined
     try {
       const results = await api<Result[]>('/api/validate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: p, content: m.getValue(), files: others }) })
       if (m.isDisposed() || s.lintRun.get(p) !== run) return

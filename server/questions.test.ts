@@ -113,41 +113,28 @@ test("the Docker Track's 39 Interview Questions pass the structural check, six l
   assert.ok(questions.every((q) => q.followUps.length > 0))
 })
 
-test("the CI/CD Track's 8 Beginner Interview Questions pass the structural check, four linked", () => {
+test("the CI/CD Track's 30 Interview Questions pass the structural check, 14 linked", () => {
   const tracks = join(import.meta.dirname, '..', 'tracks')
   const warnings: string[] = []
   const labs = loadLabs(tracks, () => {})
-  const questions = [...loadQuestions(tracks, labs, (m) => warnings.push(m)).values()].filter((q) => q.track === 'cicd' && q.level === 'beginner')
+  const questions = [...loadQuestions(tracks, labs, (m) => warnings.push(m)).values()].filter((q) => q.track === 'cicd')
   assert.deepEqual(warnings, [])
-  assert.equal(questions.length, 8)
+  assert.deepEqual(Object.fromEntries(['beginner', 'intermediate', 'senior'].map((l) => [l, questions.filter((q) => q.level === l).length])), { beginner: 8, intermediate: 11, senior: 11 })
   assert.ok(questions.every((q) => q.id.startsWith('cicd-') && !labs.has(q.id) && q.followUps.length > 0))
-  assert.deepEqual(questions.filter((q) => q.fromLab).map((q) => q.fromLab).sort(), ['cicd-first-workflow', 'cicd-fix-triggers', 'cicd-least-privilege', 'cicd-matrix'])
-})
-
-test("the CI/CD Track's 11 Intermediate Interview Questions pass the structural check, five linked", () => {
-  const tracks = join(import.meta.dirname, '..', 'tracks')
-  const warnings: string[] = []
-  const labs = loadLabs(tracks, () => {})
-  const questions = [...loadQuestions(tracks, labs, (m) => warnings.push(m)).values()].filter((q) => q.track === 'cicd' && q.level === 'intermediate')
-  assert.deepEqual(warnings, [])
-  assert.equal(questions.length, 11)
-  assert.ok(questions.every((q) => q.id.startsWith('cicd-') && !labs.has(q.id) && q.followUps.length > 0))
-  assert.deepEqual(questions.filter((q) => q.fromLab).map((q) => `${q.fromLab} ${q.file}`).sort(), [
-    'cicd-composite-action .github/actions/setup-app/action.yml',
-    'cicd-oidc-deploy .github/workflows/deploy.yml',
-    'cicd-reusable-secrets .github/workflows/publish.yml',
-    'cicd-speed-up-ci .github/workflows/ci.yml',
-    'cicd-speed-up-ci .github/workflows/ci.yml',
+  assert.deepEqual(questions.filter((q) => q.fromLab).map((q) => `${q.level} ${q.fromLab} ${q.file}`).sort(), [
+    'beginner cicd-first-workflow .github/workflows/ci.yml',
+    'beginner cicd-fix-triggers .github/workflows/ci.yml',
+    'beginner cicd-least-privilege .github/workflows/ci.yml',
+    'beginner cicd-matrix .github/workflows/ci.yml',
+    'intermediate cicd-composite-action .github/actions/setup-app/action.yml',
+    'intermediate cicd-oidc-deploy .github/workflows/deploy.yml',
+    'intermediate cicd-reusable-secrets .github/workflows/publish.yml',
+    'intermediate cicd-speed-up-ci .github/workflows/ci.yml',
+    'intermediate cicd-speed-up-ci .github/workflows/ci.yml',
+    'senior cicd-oidc-deploy trust-policy.json',
+    'senior cicd-pin-actions .github/workflows/ci.yml',
+    'senior cicd-reusable-inputs .github/workflows/ci.yml',
+    'senior cicd-reusable-inputs .github/workflows/python-ci.yml',
+    'senior cicd-safe-pr-target .github/workflows/pr-comment.yml',
   ])
-})
-
-test("the CI/CD Track's 11 Senior Interview Questions pass the structural check, five linked", () => {
-  const tracks = join(import.meta.dirname, '..', 'tracks')
-  const warnings: string[] = []
-  const labs = loadLabs(tracks, () => {})
-  const questions = [...loadQuestions(tracks, labs, (m) => warnings.push(m)).values()].filter((q) => q.track === 'cicd' && q.level === 'senior')
-  assert.deepEqual(warnings, [])
-  assert.equal(questions.length, 11)
-  assert.ok(questions.every((q) => q.id.startsWith('cicd-') && !labs.has(q.id) && q.followUps.length > 0))
-  assert.deepEqual(questions.filter((q) => q.fromLab).map((q) => q.fromLab).sort(), ['cicd-oidc-deploy', 'cicd-pin-actions', 'cicd-reusable-inputs', 'cicd-reusable-inputs', 'cicd-safe-pr-target'])
 })

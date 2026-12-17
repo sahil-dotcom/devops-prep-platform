@@ -2,29 +2,18 @@
 # One JSON Result per line on stdout, the same six ids on every run. Graded statically: the workflow never runs.
 exec python3 -B - <<'PY'
 import re
-import sys
-sys.path.insert(0, "/opt/cicd")
-import yaml
-from cicd import criterion, fail, glob_match, lint, load
+from cicd import criterion, fail, glob_match, lint_criterion, load_or_fail
 
 WF = ".github/workflows/ci.yml"
 MUST_RUN = ["app/app.py", "app/sub/x.py", WF]
 EVENTS = ["push", "pull_request"]
 
 
-@criterion("lint", "actionlint reports no problems")
-def _():
-    findings = lint(root=".")
-    if findings:
-        f = findings[0]
-        fail(f["message"] + (f" (and {len(findings) - 1} more)" if len(findings) > 1 else ""), f["filepath"], f["line"])
+lint_criterion()
 
 
 def events():
-    try:
-        d = load(WF)
-    except yaml.YAMLError:
-        fail(f"{WF} is not valid YAML: see lint", WF)
+    d = load_or_fail(WF)
     on = d.get("on") if isinstance(d, dict) else None
     if isinstance(on, str):
         return {on: None}

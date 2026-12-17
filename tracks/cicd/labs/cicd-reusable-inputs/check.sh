@@ -2,30 +2,17 @@
 # One JSON Result per line on stdout, the same five ids on every run. Graded statically: the workflows never run.
 exec python3 -B - <<'PY'
 import re
-import sys
-sys.path.insert(0, "/opt/cicd")
-import yaml
-from cicd import criterion, fail, lint, load
+from cicd import criterion, fail, lint_criterion, load_or_fail, runs_app_tests
 
 CALLER, CALLEE = ".github/workflows/ci.yml", ".github/workflows/python-ci.yml"
 
 
-@criterion("lint", "actionlint reports no problems")
-def _():
-    # lint() supplies the .git folder actionlint needs to check the caller's with: against the callee's inputs.
-    findings = lint(root=".")
-    if findings:
-        f = findings[0]
-        fail(f["message"] + (f" (and {len(findings) - 1} more)" if len(findings) > 1 else ""), f["filepath"], f["line"])
+# lint() supplies the .git folder actionlint needs to check the caller's with: against the callee's inputs.
+lint_criterion()
 
 
 def doc(path):
-    try:
-        d = load(path)
-    except FileNotFoundError:
-        fail(f"{path} does not exist", path)
-    except yaml.YAMLError:
-        fail(f"{path} is not valid YAML: see lint", path)
+    d = load_or_fail(path)
     if not isinstance(d, dict):
         fail(f"{path} holds no workflow yet", path)
     return d
@@ -52,7 +39,7 @@ def strings(node):
 
 def runs_tests(path):
     steps = [s for job in jobs(path).values() for s in job.get("steps") or [] if isinstance(s, dict)]
-    return any("-m unittest" in str(s.get("run", "")) for s in steps)
+    return any(runs_app_tests(s.get("run")) for s in steps)
 
 
 @criterion("callee-inputs", "python-ci.yml takes python-version (string, required) and run-lint (boolean, default true)")

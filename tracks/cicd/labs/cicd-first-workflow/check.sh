@@ -1,27 +1,16 @@
 #!/bin/sh
 # One JSON Result per line on stdout, the same five ids on every run. Graded statically: the workflow never runs.
 exec python3 -B - <<'PY'
-import sys
-sys.path.insert(0, "/opt/cicd")
-import yaml
-from cicd import criterion, fail, glob_match, lint, load
+from cicd import criterion, fail, glob_match, lint_criterion, load_or_fail, runs_app_tests
 
 WF = ".github/workflows/ci.yml"
 
 
-@criterion("lint", "actionlint reports no problems")
-def _():
-    findings = lint(root=".")
-    if findings:
-        f = findings[0]
-        fail(f["message"] + (f" (and {len(findings) - 1} more)" if len(findings) > 1 else ""), f["filepath"], f["line"])
+lint_criterion()
 
 
 def doc():
-    try:
-        d = load(WF)
-    except yaml.YAMLError:
-        fail(f"{WF} is not valid YAML: see lint", WF)
+    d = load_or_fail(WF)
     if not isinstance(d, dict):
         fail(f"{WF} holds no workflow yet", WF)
     return d
@@ -76,7 +65,7 @@ def _():
 @criterion("runs-tests", "A step runs the unit tests")
 def _():
     runs = [str(s.get("run", "")) for _, job in step_jobs() for s in job.get("steps") or [] if isinstance(s, dict)]
-    if not any("-m unittest" in r for r in runs):
+    if not any(runs_app_tests(r) for r in runs):
         fail("no run: step runs the unit tests (python -m unittest discover -s app)", WF)
 
 

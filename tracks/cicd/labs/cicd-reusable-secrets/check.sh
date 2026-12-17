@@ -2,30 +2,17 @@
 # One JSON Result per line on stdout, the same six ids on every run. Graded statically: the workflows never run.
 exec python3 -B - <<'PY'
 import re
-import sys
-sys.path.insert(0, "/opt/cicd")
-import yaml
-from cicd import criterion, fail, job_permissions, lint, load
+from cicd import criterion, fail, job_permissions, lint_criterion, load_or_fail
 
 CALLER, CALLEE = ".github/workflows/release.yml", ".github/workflows/publish.yml"
 
 
-@criterion("lint", "actionlint reports no problems")
-def _():
-    # lint() supplies the .git folder actionlint needs to check the caller's secrets: and with: against the callee.
-    findings = lint(root=".")
-    if findings:
-        f = findings[0]
-        fail(f["message"] + (f" (and {len(findings) - 1} more)" if len(findings) > 1 else ""), f["filepath"], f["line"])
+# lint() supplies the .git folder actionlint needs to check the caller's secrets: and with: against the callee.
+lint_criterion()
 
 
 def doc(path):
-    try:
-        d = load(path)
-    except FileNotFoundError:
-        fail(f"{path} does not exist", path)
-    except yaml.YAMLError:
-        fail(f"{path} is not valid YAML: see lint", path)
+    d = load_or_fail(path)
     if not isinstance(d, dict) or not isinstance(d.get("jobs"), dict):
         fail(f"{path} has no jobs", path)
     return d

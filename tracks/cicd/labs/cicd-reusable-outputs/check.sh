@@ -2,30 +2,17 @@
 # One JSON Result per line on stdout, the same four ids on every run. Graded statically: the workflows never run.
 exec python3 -B - <<'PY'
 import re
-import sys
-sys.path.insert(0, "/opt/cicd")
-import yaml
-from cicd import criterion, fail, lint, load
+from cicd import criterion, fail, lint_criterion, load_or_fail
 
 CALLER, CALLEE = ".github/workflows/ci.yml", ".github/workflows/build.yml"
 
 
-@criterion("lint", "actionlint reports no problems")
-def _():
-    # lint() supplies the .git folder actionlint needs to type needs.build.outputs from the callee's outputs.
-    findings = lint(root=".")
-    if findings:
-        f = findings[0]
-        fail(f["message"] + (f" (and {len(findings) - 1} more)" if len(findings) > 1 else ""), f["filepath"], f["line"])
+# lint() supplies the .git folder actionlint needs to type needs.build.outputs from the callee's outputs.
+lint_criterion()
 
 
 def doc(path):
-    try:
-        d = load(path)
-    except FileNotFoundError:
-        fail(f"{path} does not exist", path)
-    except yaml.YAMLError:
-        fail(f"{path} is not valid YAML: see lint", path)
+    d = load_or_fail(path)
     if not isinstance(d, dict) or not isinstance(d.get("jobs"), dict):
         fail(f"{path} has no jobs", path)
     return d
@@ -37,12 +24,12 @@ def expr(value, pattern):
 
 
 def tag_jobs():
-    """The callee's jobs whose outputs.tag is a step output tag of one of their own steps."""
+    """The callee's jobs whose outputs.tag is an output, under any name, of one of their own steps."""
     out = []
     for name, job in doc(CALLEE)["jobs"].items():
         if not isinstance(job, dict):
             continue
-        m = expr((job.get("outputs") or {}).get("tag"), r"steps\.([\w-]+)\.outputs\.tag")
+        m = expr((job.get("outputs") or {}).get("tag"), r"steps\.([\w-]+)\.outputs\.[\w-]+")
         if m and any(isinstance(s, dict) and s.get("id") == m.group(1) for s in job.get("steps") or []):
             out.append(name)
     return out
@@ -51,7 +38,7 @@ def tag_jobs():
 @criterion("job-output", "A job in build.yml exposes the step's tag as its output tag")
 def _():
     if not tag_jobs():
-        fail("no job in build.yml has outputs: tag: ${{ steps.tag.outputs.tag }}", CALLEE)
+        fail("no job in build.yml has outputs: tag: ${{ steps.<id>.outputs.<name> }} from one of its steps, such as steps.tag.outputs.tag", CALLEE)
 
 
 @criterion("workflow-output", "build.yml's workflow output image-tag maps to that job output")
@@ -65,7 +52,7 @@ def _():
     if not m:
         fail("output image-tag needs value: ${{ jobs.<job>.outputs.tag }}", CALLEE)
     if m.group(1) not in tag_jobs():
-        fail(f"image-tag reads jobs.{m.group(1)}.outputs.tag, but job {m.group(1)} exposes no step's tag as tag", CALLEE)
+        fail(f"image-tag reads jobs.{m.group(1)}.outputs.tag, but job {m.group(1)} exposes no step's output as tag", CALLEE)
 
 
 @criterion("caller-reads", "deploy needs build and reads needs.build.outputs.image-tag")
@@ -79,6 +66,6 @@ def _():
     needs = deploy.get("needs")
     if "build" not in ([needs] if isinstance(needs, str) else needs or []):
         fail("job deploy does not need build, so it cannot read its outputs", CALLER)
-    if not re.search(r"\bneeds\.build\.outputs\.image-tag(?![\w-])", str(deploy.get("steps"))):
-        fail("no step of deploy reads needs.build.outputs.image-tag", CALLER)
+    if not re.search(r"\bneeds\.build\.outputs\.image-tag(?![\w-])", str([deploy.get("env"), deploy.get("steps")])):
+        fail("neither deploy's env: nor its steps read needs.build.outputs.image-tag", CALLER)
 PY

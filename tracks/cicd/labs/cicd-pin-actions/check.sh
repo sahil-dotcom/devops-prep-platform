@@ -3,9 +3,7 @@
 exec python3 -B - <<'PY'
 import glob
 import re
-import sys
-sys.path.insert(0, "/opt/cicd")
-from cicd import criterion, fail, lint, load, uses_refs
+from cicd import criterion, fail, lint_criterion, load_or_fail, uses_refs
 
 FILES = sorted(glob.glob(".github/workflows/*.y*ml")) + sorted(glob.glob(".github/actions/*/action.y*ml"))
 PINNED = re.compile(r"^[^./][^@]*@[0-9a-f]{40}$")
@@ -24,18 +22,13 @@ INPUTS = {
 }
 
 
-@criterion("lint", "actionlint reports no problems")
-def _():
-    findings = lint(root=".")
-    if findings:
-        f = findings[0]
-        fail(f["message"] + (f" (and {len(findings) - 1} more)" if len(findings) > 1 else ""), f["filepath"], f["line"])
+lint_criterion()
 
 
 def remote():
     """Every remote uses: as (file, where, ref): local ./ actions and docker:// images are exempt."""
     for path in FILES:
-        doc = load(path)
+        doc = load_or_fail(path)
         for r in uses_refs(doc if isinstance(doc, dict) else {}):
             u = str(r["uses"])
             if u.startswith("./") or u.startswith("docker://"):
