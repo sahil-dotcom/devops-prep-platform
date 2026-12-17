@@ -35,6 +35,22 @@ test('labs with an invalid lab.yaml are not listed', async (t) => {
   assert.equal((await app.inject('/api/labs/fixture-bad-yaml')).statusCode, 404)
 })
 
+test('opening a Lab twice at once (two tabs, a reload, StrictMode) gives one Attempt with a working sandbox', async (t) => {
+  const { app, dbPath, instance } = await testApp(t)
+  const open = () => app.inject({ method: 'POST', url: '/api/labs/fixture-basic/attempts' })
+  const [a, b] = await Promise.all([open(), open()])
+  assert.equal(a.statusCode, 200, a.body)
+  assert.equal(b.statusCode, 200, b.body)
+  assert.equal(a.json().id, b.json().id)
+  assert.equal(b.json().state, 'Active')
+  const db = new DatabaseSync(dbPath, { readOnly: true })
+  t.after(() => db.close())
+  assert.equal((db.prepare('select count(*) as n from attempts').get() as { n: number }).n, 1)
+  const boxes = await docker.listContainers({ filters: { label: [`dip.instance=${instance}`] } })
+  assert.deepEqual(boxes.map((c) => c.Labels['dip.attempt']), [String(a.json().id)])
+  assert.deepEqual((await app.inject(`/api/attempts/${a.json().id}/files`)).json(), { 'hello.txt': 'hello from files\n' })
+})
+
 test('starting an Attempt reaches Active in a Sysbox sandbox, and the terminal runs commands in /lab', async (t) => {
   const { app, instance } = await testApp(t)
   const res = await app.inject({ method: 'POST', url: '/api/labs/fixture-basic/attempts' })
