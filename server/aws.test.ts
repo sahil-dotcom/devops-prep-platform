@@ -5,6 +5,7 @@ import Docker from 'dockerode'
 import { cpSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type WebSocket from 'ws'
 import { testApp } from './test-helpers.ts'
@@ -26,7 +27,8 @@ function fakeAws(account = ACCOUNT) {
 }
 
 const awsOptions = (assumeRole: AssumeRole): AppOptions['aws'] =>
-  ({ profile: 'tftrack-admin', accountId: ACCOUNT, region: 'us-east-1', stateBucket: 'tftrack-state-test', assumeRole })
+  ({ profile: 'tftrack-admin', accountId: ACCOUNT, region: 'us-east-1', assumeRole })
+const BUCKET = `tftrack-state-${ACCOUNT}-us-east-1`
 
 /** An app whose content is a copy of the Terraform fixture Track. */
 async function tfApp(t: TestContext, opts: Partial<AppOptions>) {
@@ -69,7 +71,7 @@ test('a Terraform Attempt gets a mode 600 credentials file and the per-Attempt e
   assert.match(out, /AWS_REGION=us-east-1/)
   assert.match(out, new RegExp(`TF_VAR_attempt=${attemptId}\\b`))
   assert.match(out, new RegExp(`TF_VAR_account_id=${ACCOUNT}`))
-  assert.match(out, /TF_VAR_state_bucket=tftrack-state-test/)
+  assert.match(out, new RegExp(`TF_VAR_state_bucket=${BUCKET}\\b`), 'derived, and set whether or not the bucket exists')
   assert.match(out, /TF_AWS_DEFAULT_TAGS_Track=terraform/)
   assert.match(out, new RegExp(`TF_AWS_DEFAULT_TAGS_AttemptId=${attemptId}\\b`))
   assert.doesNotMatch(out, /TF_IN_AUTOMATION=/, 'only scripts get TF_IN_AUTOMATION')
@@ -85,20 +87,25 @@ test('a Terraform Attempt gets a mode 600 credentials file and the per-Attempt e
   assert.equal(aws.sessions[2], aws.sessions[1])
 })
 
+/** Run `sh -c cmd` in an Attempt's running sandbox; its stdout and stderr. */
+async function sh(instance: string, attemptId: number, cmd: string) {
+  const [box] = await docker.listContainers({ filters: { label: [`dip.instance=${instance}`, `dip.attempt=${attemptId}`] } })
+  const exec = await docker.getContainer(box.Id).exec({ Cmd: ['sh', '-c', cmd], AttachStdout: true, AttachStderr: true })
+  const stream = await exec.start({})
+  const out = new PassThrough(), chunks: Buffer[] = []
+  out.on('data', (b) => chunks.push(b))
+  docker.modem.demuxStream(stream, out, out)
+  await new Promise((r) => stream.on('end', r))
+  return Buffer.concat(chunks).toString()
+}
+
 test('the credentials file is rewritten every 45 minutes while the sandbox exists', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   const aws = fakeAws()
   const { app, instance } = await tfApp(t, { aws: awsOptions(aws.assumeRole) })
   const attempt = (await open(app)).json()
   assert.equal(attempt.state, 'Active')
-  const [box] = await docker.listContainers({ filters: { label: [`dip.instance=${instance}`, `dip.attempt=${attempt.id}`] } })
-  const keyId = async () => {
-    const exec = await docker.getContainer(box.Id).exec({ Cmd: ['cat', '/root/.aws/credentials'], AttachStdout: true })
-    const out: Buffer[] = []
-    const stream = await exec.start({})
-    for await (const b of stream) out.push(b)
-    return /aws_access_key_id\s*=\s*(\S+)/.exec(Buffer.concat(out).toString())?.[1]
-  }
+  const keyId = async () => /aws_access_key_id\s*=\s*(\S+)/.exec(await sh(instance, attempt.id, 'cat /root/.aws/credentials'))?.[1]
   assert.equal(await keyId(), 'AKIAFAKE00000002') // 1 went to the startup sweep
   t.mock.timers.tick(44 * 60_000)
   await sleep(500)
@@ -106,6 +113,20 @@ test('the credentials file is rewritten every 45 minutes while the sandbox exist
   t.mock.timers.tick(60_000)
   for (let i = 0; i < 50 && (await keyId()) === 'AKIAFAKE00000002'; i++) await sleep(100)
   assert.equal(await keyId(), 'AKIAFAKE00000003')
+})
+
+test('every terraform.tfstate in /lab survives leaving an Active Attempt and coming back, before setup reruns, and is never an editor file', async (t) => {
+  const { app, instance } = await tfApp(t, { aws: awsOptions(fakeAws().assumeRole) })
+  const attempt = (await open(app)).json()
+  assert.equal(attempt.state, 'Active')
+  await sh(instance, attempt.id, `cd /lab && echo '{"serial":7}' > terraform.tfstate && mkdir -p envs/dev .terraform && echo dev > envs/dev/terraform.tfstate && echo backend > .terraform/terraform.tfstate`)
+  assert.equal((await app.inject({ method: 'POST', url: '/api/labs/fixture-tf-other/attempts' })).json().state, 'Active')
+  assert.equal((await open(app)).json().state, 'Active')
+  const out = await sh(instance, attempt.id, 'cat /lab/setup-saw; cat /lab/envs/dev/terraform.tfstate; ls /lab/.terraform 2>&1')
+  assert.match(out, /state=\{"serial":7\}/, 'put back before setup reran')
+  assert.match(out, /^dev$/m, 'state in a subfolder too')
+  assert.match(out, /No such file/, ".terraform/ is Terraform's backend cache, not state")
+  assert.deepEqual((await app.inject(`/api/attempts/${attempt.id}/files`)).json(), { 'main.tf': '# empty\n' }, 'not an editor file')
 })
 
 test('a Terraform Attempt is refused when the role is in another account, or AWS is not set up', async (t) => {
@@ -151,7 +172,7 @@ test('deleting the SQLite file gives a new install id, so AttemptIds are never r
 test('a Terraform Lab without teardown.sh is hidden, with the reason in the startup log', async (t) => {
   const warnings: string[] = []
   const labs = loadLabs(join(import.meta.dirname, 'fixtures', 'aws'), (m) => warnings.push(m))
-  assert.deepEqual([...labs.keys()].sort(), ['fixture-tf', 'fixture-tf-other'])
+  assert.deepEqual([...labs.keys()].sort(), ['fixture-tf', 'fixture-tf-other', 'fixture-tf-state'])
   assert.deepEqual(warnings, ['Lab hidden: terraform/fixture-tf-no-teardown: teardown.sh is missing'])
   const { app } = await tfApp(t, {})
   assert.equal((await app.inject('/api/labs/fixture-tf-no-teardown')).statusCode, 404)
@@ -287,7 +308,7 @@ test('the startup sweep runs in a Terraform sandbox with fresh credentials, give
   const before = aws.sessions.length
   const { logs } = await restart(t, first, awsOptions(assumeRole))
   assert.equal(aws.sessions[before], `attempt-${install}-sweep`)
-  assert.deepEqual(logs(), [`Startup sweep: keep=${install}-${active.id} ${install}-${active.id + 1} region=us-east-1 bucket=tftrack-state-test aws_access_key_id = AKIAFAKE${String(before + 1).padStart(8, '0')}`])
+  assert.deepEqual(logs(), [`Startup sweep: keep=${install}-${active.id} ${install}-${active.id + 1} region=us-east-1 bucket=${BUCKET} exists=0 aws_access_key_id = AKIAFAKE${String(before + 1).padStart(8, '0')}`])
 })
 
 test('a successful startup sweep clears the teardown failure of the Attempts it swept, and keeps the Active ones', async (t) => {
@@ -308,4 +329,46 @@ test('a successful startup sweep clears the teardown failure of the Attempts it 
   const { app: again } = await restart(t, first, awsOptions(aws.assumeRole))
   assert.equal((await again.inject(`/api/attempts/${gaveUp.id}`)).json().teardownLog, undefined, 'the sweep removed its resources')
   assert.match((await again.inject(`/api/attempts/${active.id}`)).json().teardownLog, /teardown exited with code 1/, 'kept, so not swept')
+})
+
+test('a stateBucket Lab is refused until the state bucket is created, and Delete is refused while its Attempt is unfinished', async (t) => {
+  const aws = fakeAws()
+  const first = await tfApp(t, { aws: awsOptions(aws.assumeRole) })
+  const { app } = first
+  const openState = () => app.inject({ method: 'POST', url: '/api/labs/fixture-tf-state/attempts' })
+  const bucket = (method: 'POST' | 'DELETE') => app.inject({ method, url: '/api/tracks/terraform/state-bucket' })
+  const exists = async () => (await app.inject('/api/tracks/terraform')).json().stateBucket
+  assert.equal(await exists(), false)
+  const refused = await openState()
+  assert.equal(refused.statusCode, 409)
+  assert.equal(refused.json().error, 'Create the state bucket on the Terraform Track page first')
+
+  const created = await bucket('POST')
+  assert.equal(created.statusCode, 200, created.body)
+  assert.match(created.json().log, new RegExp(`^state-bucket create bucket=${BUCKET} region=us-east-1 aws_access_key_id = AKIAFAKE`))
+  assert.equal(created.json().stateBucket, true)
+  assert.equal(await exists(), true, 'recorded, so the page needs no AWS call')
+  const attempt = (await openState()).json()
+  assert.equal(attempt.state, 'Active')
+
+  const busy = await bucket('DELETE')
+  assert.equal(busy.statusCode, 409)
+  assert.match(busy.json().error, /Fixture: a Terraform Lab that uses the state bucket/)
+  assert.equal((await app.inject({ method: 'POST', url: `/api/attempts/${attempt.id}/check` })).json().attempt.state, 'Passed')
+  assert.equal((await app.inject({ method: 'POST', url: '/api/labs/fixture-tf-other/attempts' })).json().state, 'Active')
+  const deleted = await bucket('DELETE')
+  assert.equal(deleted.statusCode, 200, deleted.body)
+  assert.match(deleted.json().log, new RegExp(`^state-bucket delete bucket=${BUCKET}`))
+  assert.equal(await exists(), false)
+  assert.equal((await openState()).json().state, 'Passed', 'a finished Attempt still shows without the bucket')
+
+  await bucket('POST')
+  await app.close()
+  const { logs } = await restart(t, first, awsOptions(aws.assumeRole))
+  assert.match(logs()[0], new RegExp(`bucket=${BUCKET} exists=1 `), 'the sweep deletes state keys only while the bucket exists')
+
+  const { app: unset } = await tfApp(t, {})
+  const r = await unset.inject({ method: 'POST', url: '/api/tracks/terraform/state-bucket' })
+  assert.equal(r.statusCode, 409)
+  assert.match(r.json().error, /Terraform Track setup/)
 })

@@ -1,9 +1,9 @@
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import type { Db } from './db.ts'
 import { exampleAppDir, type Lab } from './content.ts'
 import type { Isolation, Sandboxes } from './sandbox.ts'
-import { AWS_TRACK, credentialsFile, labCredentials, labEnv, type AwsConfig, type EnvKind, type AwsCredentials } from './aws.ts'
+import { AWS_TRACK, credentialsFile, labCredentials, labEnv, Refused, stateBucket, type AwsConfig, type EnvKind, type AwsCredentials } from './aws.ts'
 import { Ajv } from 'ajv'
 
 export type AttemptState = 'Starting' | 'Active' | 'Passed' | 'Gave up'
@@ -58,7 +58,10 @@ export async function runScript(boxes: Sandboxes, box: string, lab: Lab, script:
   return r
 }
 
-const TEARDOWN_TIMEOUT = 180, SWEEP_TIMEOUT = 600
+/** A path in a file copy that is Terraform state, not an editor file. */
+const isState = (path: string) => /(^|\/)terraform\.tfstate$/.test(path)
+
+const TEARDOWN_TIMEOUT = 180, SWEEP_TIMEOUT = 600, BUCKET_TIMEOUT = 600
 /** The Attempts the startup sweep keeps: Active, and Starting (a failed or refused setup the Learner returns to). */
 const unfinished = `state in ('Starting', 'Active')`
 
@@ -66,12 +69,16 @@ const unfinished = `state in ('Starting', 'Active')`
 const failureLog = (r: Awaited<ReturnType<typeof runScript>>, what: string, timeout: number) =>
   `${r.stdout}${r.stderr}\n[${r.timedOut ? `${what} timed out after ${timeout} s` : `${what} exited with code ${r.code}`}]`
 
-/** Starting files into /lab, then the Example App into /lab/app when the Lab opts in, then setup.sh. Returns the setup log when it fails, else undefined. */
-export async function setupLab(boxes: Sandboxes, box: string, lab: Lab, env?: string[]): Promise<string | undefined> {
+/**
+ * Starting files into /lab, then the Example App into /lab/app when the Lab opts in, then `state` (saved Terraform state, by path in /lab),
+ * then setup.sh. Returns the setup log when it fails, else undefined.
+ */
+export async function setupLab(boxes: Sandboxes, box: string, lab: Lab, env?: string[], state: Record<string, string> = {}): Promise<string | undefined> {
   const files = join(lab.dir, 'files')
   if (existsSync(files)) await boxes.putDir(box, files, '/lab')
   else await boxes.run(box, ['mkdir', '-p', '/lab'])
   if (lab.exampleApp) await boxes.putDir(box, exampleAppDir(lab.dir), '/lab/app')
+  for (const [path, content] of Object.entries(state)) await boxes.putFile(box, `/lab/${path}`, content)
   const timeout = lab.setupTimeoutSeconds ?? 120
   const r = await runScript(boxes, box, lab, 'setup.sh', timeout, env)
   return r.code === 0 ? undefined : failureLog(r, 'setup', timeout)
@@ -103,9 +110,11 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
   const get = (id: number) => db.prepare(`${select} where id = ?`).get(id) as Row | undefined
   const latest = (labId: string) => db.prepare(`${select} where lab_id = ? order by id desc limit 1`).get(labId) as Row | undefined
   const now = () => new Date().toISOString()
+  // Terraform state goes into the copy beside the editor files: local state must outlive the sandbox, or its resources are orphaned.
   const saveCopy = async (id: number, lab: Lab, box: string) => db.prepare('insert into file_copies (attempt_id, taken_at, files) values (?, ?, ?)')
-    .run(id, now(), JSON.stringify(await readFiles(box, lab)))
+    .run(id, now(), JSON.stringify({ ...(lab.track === AWS_TRACK && await readState(box)), ...await readFiles(box, lab) }))
   const newAttempt = (lab: Lab) => {
+    requireBucket(lab) // before the row, so a refusal leaves no Starting Attempt that would block Delete
     const { lastInsertRowid } = db.prepare(`insert into attempts (lab_id, state, started_at) values (?, 'Starting', ?)`).run(lab.id, now())
     return build(get(Number(lastInsertRowid))!, lab)
   }
@@ -128,6 +137,27 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
     const c = await credentials(id, lab)
     if (c) await putCredentials(box, c)
   }
+  const bucketExists = () => (db.prepare('select state_bucket from install').get() as { state_bucket: number }).state_bucket === 1
+  const setBucket = (exists: boolean) => db.prepare('update install set state_bucket = ?').run(exists ? 1 : 0)
+  const requireBucket = (lab: Lab) => { if (lab.stateBucket && !bucketExists()) throw new Refused('Create the state bucket on the Terraform Track page first') }
+  let bucketBusy = false
+
+  /**
+   * One of the Track's own scripts (`script`, a path) in a throwaway Terraform sandbox with fresh credentials for the session `<install id>-<name>`,
+   * with AWS_REGION and STATE_BUCKET. Returns its output; throws its log when it fails.
+   */
+  async function trackScript(script: string, name: string, args: string[], env: string[], timeout: number) {
+    const creds = await labCredentials(aws, `${install}-${name}`)
+    const box = await boxes.create(0, AWS_TRACK) // 0: no Attempt row has it; leaving another Lab skips it, cleanup removes it
+    try {
+      await putCredentials(box, creds)
+      await boxes.putFile(box, '/run/script.sh', readFileSync(script))
+      const r = await boxes.run(box, ['sh', '/run/script.sh', ...args], { workdir: '/run', timeoutSeconds: timeout, env: [`AWS_REGION=${aws!.region}`, `STATE_BUCKET=${stateBucket(aws!)}`, ...env] })
+      if (r.code !== 0) throw new Error(failureLog(r, basename(script), timeout))
+      return r.stdout
+    } finally { await boxes.destroy(0) }
+  }
+
   /** The per-Attempt environment of a Terraform Attempt's execs; none for other Tracks. */
   const env = (id: number, lab: Lab, kind: EnvKind) => lab.track === AWS_TRACK && aws ? labEnv(aws, attemptId(id), kind) : undefined
 
@@ -151,15 +181,19 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
    * then the Learner's files from the latest copy taken since the last Reset (none for a new Attempt or right after a Reset).
    */
   async function build(row: Row, lab: Lab): Promise<AttemptView> {
+    requireBucket(lab)
     const creds = await credentials(row.id, lab) // first, so a refused Attempt starts no sandbox
     await boxes.destroy(row.id)
     const box = await boxes.create(row.id, lab.track)
     if (creds) await putCredentials(box, creds)
-    const setupLog = await setupLab(boxes, box, lab, env(row.id, lab, 'script'))
-    if (setupLog !== undefined) return view(row, { setupFailed: true, setupLog })
     const copy = db.prepare('select files from file_copies where attempt_id = ? and taken_at > ? order by id desc limit 1').get(row.id, row.reset_at ?? '') as { files: string } | undefined
+    const saved = Object.entries<string>(copy ? JSON.parse(copy.files) : {})
+    // State before setup, which reruns on it (setup is idempotent). A path with a quote would break putFile's shell quoting, so it is not put back.
+    const state = Object.fromEntries(saved.filter(([p]) => isState(p) && !lab.editorFiles.includes(p) && !p.includes("'")))
+    const setupLog = await setupLab(boxes, box, lab, env(row.id, lab, 'script'), state)
+    if (setupLog !== undefined) return view(row, { setupFailed: true, setupLog })
     // Only files that are still editor files: the Attempt continues on the Lab's current content.
-    for (const [path, content] of Object.entries<string>(copy ? JSON.parse(copy.files) : {}))
+    for (const [path, content] of saved)
       if (lab.editorFiles.includes(path)) await boxes.putFile(box, `/lab/${path}`, content)
     if (row.state === 'Passed') return view(row) // a Reset after Passed: Passed stays passed
     setState(row.id, 'Active')
@@ -172,13 +206,24 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
    */
   async function leaveOthers(keep?: number) {
     for (const b of await boxes.list()) {
-      if (b.attemptId === keep) continue
+      if (b.attemptId === keep || b.attemptId === 0) continue // 0: the sweep's or a state bucket button's sandbox, still working
       const { row, lab } = rowAndLab(b.attemptId)
       if (b.running && row?.state === 'Active' && lab) await saveCopy(row.id, lab, b.id)
       // A finished Attempt's AWS resources go with its sandbox. An Active one's wait for the Learner's return.
       if (b.running && (row?.state === 'Passed' || row?.state === 'Gave up') && lab) await teardown(row.id, lab, b.id)
       await boxes.destroy(b.attemptId)
     }
+  }
+
+  /** Every terraform.tfstate under /lab, by path in /lab. Not under .terraform/: that is the backend's cache, which setup's init rewrites. */
+  async function readState(box: string) {
+    const r = await boxes.run(box, ['find', '.', '-name', '.terraform', '-prune', '-o', '-name', 'terraform.tfstate', '-type', 'f', '-print0'], { workdir: '/lab' })
+    const files: Record<string, string> = {}
+    for (const p of r.stdout.split('\0').filter(Boolean)) {
+      const c = await boxes.run(box, ['cat', '--', p], { workdir: '/lab' })
+      if (c.code === 0) files[p.slice(2)] = c.stdout // without find's ./
+    }
+    return files
   }
 
   /** The editor files as they are in /lab. A file that is not there is left out. */
@@ -263,17 +308,36 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
      */
     async sweep(script: string) {
       const keep = (db.prepare(`select id from attempts where ${unfinished} order by id`).all() as { id: number }[]).map((r) => attemptId(r.id))
-      const creds = await labCredentials(aws, `${install}-sweep`)
-      const box = await boxes.create(0, AWS_TRACK) // 0: no Attempt row has it, and leaving destroys it like any other sandbox
+      // State keys only while the bucket exists: listing a bucket that is not there would fail the sweep.
+      const out = await trackScript(script, 'sweep', keep, [`STATE_BUCKET_EXISTS=${bucketExists() ? 1 : 0}`], SWEEP_TIMEOUT)
+      // Their resources are gone now, so their pages stop warning.
+      db.prepare(`update attempts set teardown_log = null where not (${unfinished})`).run()
+      return out
+    },
+
+    bucketExists,
+
+    /**
+     * The Terraform Track page's buttons: `script` (state-bucket.sh) creates or deletes the state bucket, and the record follows.
+     * Delete is refused while a stateBucket Lab has an Active or Starting Attempt: its state is in the bucket.
+     */
+    async stateBucket(script: string, action: 'create' | 'delete') {
+      if (action === 'delete') {
+        const open = new Set((db.prepare(`select lab_id from attempts where ${unfinished}`).all() as { lab_id: string }[]).map((r) => r.lab_id))
+        const inUse = [...labs.values()].filter((l) => l.stateBucket && open.has(l.id)).map((l) => l.title)
+        if (inUse.length) throw new Refused(`The state bucket holds the state of an unfinished Attempt of ${inUse.join(', ')}. Pass it or give it up first.`)
+      }
+      if (bucketBusy) throw new Refused('The state bucket is already being created or deleted. Wait for that to finish.')
+      bucketBusy = true
       try {
-        await putCredentials(box, creds)
-        await boxes.putFile(box, '/run/sweep.sh', readFileSync(script))
-        const r = await boxes.run(box, ['sh', '/run/sweep.sh', ...keep], { workdir: '/run', timeoutSeconds: SWEEP_TIMEOUT, env: [`AWS_REGION=${aws!.region}`, `STATE_BUCKET=${aws!.stateBucket}`] })
-        if (r.code !== 0) throw new Error(failureLog(r, 'sweep.sh', SWEEP_TIMEOUT))
-        // Their resources are gone now, so their pages stop warning.
-        db.prepare(`update attempts set teardown_log = null where not (${unfinished})`).run()
-        return r.stdout
-      } finally { await boxes.destroy(0) }
+        if (action === 'delete') setBucket(false) // first, so no Lab opens on a bucket that is going
+        const log = await trackScript(script, `state-bucket`, [action], [], BUCKET_TIMEOUT)
+        setBucket(action === 'create')
+        return { stateBucket: action === 'create', log }
+      } catch (e) {
+        if (action === 'delete') setBucket(true) // it may still exist
+        throw e instanceof Refused ? e : new Refused(`Could not ${action} the state bucket:\n${(e as Error).message}`)
+      } finally { bucketBusy = false }
     },
 
     /** Start a new Attempt; the caller checks the latest one is Passed or Gave up. Its sandbox goes: only one runs at a time. */

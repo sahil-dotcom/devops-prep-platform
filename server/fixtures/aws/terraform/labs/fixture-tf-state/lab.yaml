@@ -1,0 +1,9 @@
+id: fixture-tf-state
+title: "Fixture: a Terraform Lab that uses the state bucket"
+track: terraform
+level: beginner
+kind: lab
+exampleApp: false
+stateBucket: true
+editorFiles: []
+hints: []

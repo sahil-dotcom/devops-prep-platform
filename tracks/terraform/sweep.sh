@@ -1,8 +1,9 @@
 #!/bin/sh
 # The startup sweep, run by the backend in a throwaway Terraform sandbox with fresh Lab-role credentials.
-# Arguments: the AttemptIds to keep (the Active and Starting Attempts in this database). Environment: AWS_REGION, STATE_BUCKET.
-# Deletes every resource tagged Track=terraform whose AttemptId tag is not one of them, then the state keys
-# attempts/<AttemptId>/ of every other Attempt, with all versions. Prints each deletion and a summary line.
+# Arguments: the AttemptIds to keep (the Active and Starting Attempts in this database).
+# Environment: AWS_REGION, STATE_BUCKET, and STATE_BUCKET_EXISTS (1 while the app records the state bucket as created, else 0).
+# Deletes every resource tagged Track=terraform whose AttemptId tag is not one of them, then, when the state bucket exists,
+# the state keys attempts/<AttemptId>/ of every other Attempt, with all versions. Prints each deletion and a summary line.
 # Never touched: resources with no or an empty AttemptId tag (the bootstrap's carry only Project=tftrack-bootstrap),
 # and self-test runs (selftest-<random>), whose step 7 cleans up their own.
 set -u -o pipefail
@@ -57,8 +58,12 @@ $resources
 EOF
 
 # State keys: listed from the bucket, not from the resources, so an Attempt whose resources are already gone loses its state too.
-prefixes=$(aws s3api list-object-versions --bucket "$STATE_BUCKET" --prefix attempts/ --delimiter / \
-  --query 'CommonPrefixes[].Prefix' --output text) || { echo "listing the state bucket failed"; exit 1; }
+# Without the bucket there are none: Labs keep local state, and only the state bucket Labs write keys there.
+prefixes=
+if [ "${STATE_BUCKET_EXISTS:-0}" = 1 ]; then
+  prefixes=$(aws s3api list-object-versions --bucket "$STATE_BUCKET" --prefix attempts/ --delimiter / \
+    --query 'CommonPrefixes[].Prefix' --output text) || { echo "listing the state bucket failed"; exit 1; }
+fi
 
 for prefix in $prefixes; do
   attempt=${prefix#attempts/}; attempt=${attempt%/}

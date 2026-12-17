@@ -3,10 +3,10 @@ import { buildApp } from './app.ts'
 import { stsAssumeRole } from './aws.ts'
 
 /** The Terraform Track's AWS settings from .env (README, "Terraform Track setup"), or undefined when they are not set. */
-function aws({ AWS_PROFILE: profile, TFTRACK_ACCOUNT_ID: accountId, TFTRACK_REGION: region, TFTRACK_ROLE_ARN: roleArn, TFTRACK_STATE_BUCKET: stateBucket }: NodeJS.ProcessEnv) {
-  if (!profile || !accountId || !roleArn || !stateBucket) return undefined
+function aws({ AWS_PROFILE: profile, TFTRACK_ACCOUNT_ID: accountId, TFTRACK_REGION: region, TFTRACK_ROLE_ARN: roleArn }: NodeJS.ProcessEnv) {
+  if (!profile || !accountId || !roleArn) return undefined
   region ||= 'us-east-1'
-  return { profile, accountId, region, stateBucket, assumeRole: stsAssumeRole({ profile, roleArn, region }) }
+  return { profile, accountId, region, assumeRole: stsAssumeRole({ profile, roleArn, region }) }
 }
 
 const app = buildApp({

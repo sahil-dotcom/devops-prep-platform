@@ -118,6 +118,8 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
     const all = levels.flatMap((l) => l.labs)
     const next = all.find((l) => !l.passed)
     return {
+      // Whether the state bucket exists, as recorded: the Terraform Track page shows Create or Delete by it.
+      ...(track.id === AWS_TRACK && { stateBucket: attempts.bucketExists() }),
       id: track.id, title: track.title, levels, nextUp: next ? { id: next.id, title: next.title } : null,
       // Weak spots: visible Labs in path order, then Interview Questions whose latest answer is under 60%, by Level.
       review: [
@@ -133,6 +135,11 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
     const track = tracks.find((t) => t.id === req.params.id)
     return track ? path(track) : reply.code(404).send({ error: 'no such Track' })
   })
+
+  // The state bucket, for the Labs that teach S3 state. Each waits until the AWS CLI is done in its sandbox.
+  const bucketScript = join(contentDir, AWS_TRACK, 'state-bucket.sh')
+  app.post(`/api/tracks/${AWS_TRACK}/state-bucket`, async () => attempts.stateBucket(bucketScript, 'create'))
+  app.delete(`/api/tracks/${AWS_TRACK}/state-bucket`, async () => attempts.stateBucket(bucketScript, 'delete'))
 
   // The whole question, rubric included: the flow (Key points after submitting, then the Model answer) is the page's job.
   // One local Learner who can read the content files anyway, so the server does not hold the rubric back.

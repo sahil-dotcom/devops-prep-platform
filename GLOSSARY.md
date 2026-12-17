@@ -60,6 +60,10 @@ _Avoid_: Cleanup, destroy
 The deletion at app start of every Track-tagged AWS resource and Terraform state whose AttemptId is not an Active or Starting Attempt in the progress file. Self-test runs are left alone.
 _Avoid_: Garbage collection, reaper
 
+**State bucket**:
+The S3 bucket `tftrack-state-<account>-<region>` that holds Terraform state for the Labs marked `stateBucket: true`, the three that teach S3 state. The Learner creates and deletes it from the Terraform Track page; every other Lab keeps local state, saved with the Attempt's files.
+_Avoid_: Backend bucket, remote state bucket
+
 ## Progress
 
 **Review list**:

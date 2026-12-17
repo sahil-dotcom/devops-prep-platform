@@ -6,8 +6,8 @@ terraform {
       version = "~> 6.0"
     }
   }
-  # Local state on purpose: this runs once from the Learner's host, with admin rights,
-  # and creates the state bucket that every Lab uses. Keep terraform.tfstate.
+  # Local state on purpose: this runs once from the Learner's host, with admin rights.
+  # It creates no state bucket: the app's Terraform Track page does, only while it is needed. Keep terraform.tfstate.
 }
 
 provider "aws" {

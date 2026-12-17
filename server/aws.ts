@@ -8,7 +8,9 @@ export type AwsCredentials = { accessKeyId: string; secretAccessKey: string; ses
 /** Lab-role credentials for one session name, and the account GetCallerIdentity reports for them. Tests pass a fake. */
 export type AssumeRole = (sessionName: string) => Promise<{ credentials: AwsCredentials; account: string }>
 /** The `.env` keys (bootstrap outputs, not secrets) and the AssumeRole step. */
-export type AwsConfig = { profile: string; accountId: string; region: string; stateBucket: string; assumeRole: AssumeRole }
+export type AwsConfig = { profile: string; accountId: string; region: string; assumeRole: AssumeRole }
+/** The state bucket's name, derived, not configured: the bootstrap does not create it, the Terraform Track page's buttons do. */
+export const stateBucket = (aws: AwsConfig) => `tftrack-state-${aws.accountId}-${aws.region}`
 
 /** A refusal the Learner can fix: the API answers 409 with the message. */
 export class Refused extends Error {}
@@ -44,7 +46,7 @@ export async function labCredentials(aws: AwsConfig | undefined, attemptId: stri
 /** The per-Attempt environment of every exec; scripts also get TF_IN_AUTOMATION=1. */
 export type EnvKind = 'script' | 'terminal'
 export const labEnv = (aws: AwsConfig, attemptId: string, kind: EnvKind) => [
-  `AWS_REGION=${aws.region}`, `TF_VAR_attempt=${attemptId}`, `TF_VAR_account_id=${aws.accountId}`, `TF_VAR_state_bucket=${aws.stateBucket}`,
+  `AWS_REGION=${aws.region}`, `TF_VAR_attempt=${attemptId}`, `TF_VAR_account_id=${aws.accountId}`, `TF_VAR_state_bucket=${stateBucket(aws)}`,
   `TF_AWS_DEFAULT_TAGS_Track=${AWS_TRACK}`, `TF_AWS_DEFAULT_TAGS_AttemptId=${attemptId}`, ...(kind === 'script' ? ['TF_IN_AUTOMATION=1'] : []),
 ]
 

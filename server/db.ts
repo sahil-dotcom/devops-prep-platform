@@ -37,6 +37,8 @@ const migrations = [
    insert into install (id) values (lower(hex(randomblob(4))))`,
   // The last teardown's log when it failed; null when it succeeded or never ran. Never changes the Attempt's state.
   `alter table attempts add column teardown_log text`,
+  // 1 after the Terraform Track page created the state bucket, 0 after it deleted it. The page reads this, never AWS.
+  `alter table install add column state_bucket integer not null default 0`,
 ]
 
 export function openDb(path: string) {

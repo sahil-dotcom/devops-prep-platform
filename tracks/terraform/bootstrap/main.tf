@@ -26,6 +26,7 @@ resource "aws_iam_role" "lab" {
 
 # Also the role's permissions boundary, so nothing attached later can widen it.
 # Lab resources are scoped by name: every Lab names its resources tftrack-*.
+# s3:* on tftrack-* also lets the app create and delete the state bucket (tftrack-state-<account>-<region>) from the Terraform Track page.
 resource "aws_iam_policy" "lab" {
   name = "tftrack-lab"
   policy = jsonencode({
@@ -72,19 +73,6 @@ resource "aws_iam_policy" "lab" {
         Resource  = "*"
         Condition = { StringNotEquals = { "aws:RequestedRegion" = var.region } }
       },
-      {
-        Sid    = "ProtectStateBucket"
-        Effect = "Deny"
-        Action = [
-          "s3:DeleteBucket",
-          "s3:DeleteBucketPolicy",
-          "s3:PutBucketPolicy",
-          "s3:PutBucketVersioning",
-          "s3:PutBucketPublicAccessBlock",
-          "s3:PutLifecycleConfiguration",
-        ]
-        Resource = aws_s3_bucket.state.arn
-      },
     ]
   })
 }
@@ -92,24 +80,6 @@ resource "aws_iam_policy" "lab" {
 resource "aws_iam_role_policy_attachment" "lab" {
   role       = aws_iam_role.lab.name
   policy_arn = aws_iam_policy.lab.arn
-}
-
-# Lab state: one key per Attempt under attempts/. Versioned so a bad write can be rolled back.
-resource "aws_s3_bucket" "state" {
-  bucket = "tftrack-state-${local.account}-${var.region}"
-}
-
-resource "aws_s3_bucket_versioning" "state" {
-  bucket = aws_s3_bucket.state.id
-  versioning_configuration { status = "Enabled" }
-}
-
-resource "aws_s3_bucket_public_access_block" "state" {
-  bucket                  = aws_s3_bucket.state.id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
 }
 
 # No bucket in the sandbox account can be made public, whatever a Lab does.

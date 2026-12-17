@@ -79,7 +79,7 @@ The Terraform Track runs against a real AWS account that you own (see `docs/adr/
    aws sso login --profile tftrack-admin
    ```
 
-3. **Apply the bootstrap.** It creates the Lab role (limited to resources named `tftrack-*` in one region), the state bucket, account-wide S3 Block Public Access, and a USD 5 monthly budget. At 100% of actual spend the budget denies the Lab role everything. Read `tracks/terraform/bootstrap/main.tf` first if you like; it is short.
+3. **Apply the bootstrap.** It creates the Lab role (limited to resources named `tftrack-*` in one region), account-wide S3 Block Public Access, and a USD 5 monthly budget. At 100% of actual spend the budget denies the Lab role everything. Read `tracks/terraform/bootstrap/main.tf` first if you like; it is short.
 
    ```sh
    cd tracks/terraform/bootstrap
@@ -91,7 +91,7 @@ The Terraform Track runs against a real AWS account that you own (see `docs/adr/
    AWS_PROFILE=tftrack-admin terraform apply
    ```
 
-   Keep `terraform.tfstate` in that folder (it is not committed): you need it to change or remove the bootstrap later. To remove it, empty the state bucket first, then run `terraform destroy`.
+   Keep `terraform.tfstate` in that folder (it is not committed): you need it to change or remove the bootstrap later. To remove it, delete the state bucket on the Terraform Track page if it exists, then run `terraform destroy`.
 4. **Fill in `.env`** at the project root:
 
    ```sh
@@ -99,14 +99,16 @@ The Terraform Track runs against a real AWS account that you own (see `docs/adr/
    cp .env.example .env              # first time only
    ```
 
-   Set `AWS_PROFILE=tftrack-admin` in `.env`. Then replace the four `TFTRACK_` lines with the values from `terraform -chdir=tracks/terraform/bootstrap output -raw env`.
+   Set `AWS_PROFILE=tftrack-admin` in `.env`. Then replace the three `TFTRACK_` lines with the values from `terraform -chdir=tracks/terraform/bootstrap output -raw env`.
 5. **Optional, if the account is in an AWS Organization:** attach `tracks/terraform/bootstrap/optional-scp.json` to it as a service control policy. It denies every region except `us-east-1` (edit it if you chose another), and denies EC2 instances, NAT gateways, RDS, new KMS keys and new Secrets Manager secrets. This applies to every user in the account, including you.
 
 6. **Restart the app** (`docker compose up -d`). It reads `.env` and mounts your `~/.aws` read-only, except `~/.aws/sso/cache`, which it mounts writable so it can save a refreshed sign-in token. It never writes anything else there. If you started the app before you had a `~/.aws` folder, Docker created it owned by root: run `sudo chown -R "$USER" ~/.aws` once.
 
+**The state bucket.** Labs keep their Terraform state with your files on this machine, so nothing stands in AWS between Labs. Only the three Labs that teach S3 state (`tf-remote-backend`, `tf-stale-lock` and `tf-secret-leak`) need an S3 bucket, `tftrack-state-<account>-<region>`. Before you open one of them, press **Create state bucket** on the Terraform Track page. When you are done with them, press **Delete state bucket**: it deletes every state file version, then the bucket. The app refuses while one of those Labs has an Attempt in progress. The bucket costs only while it exists.
+
 When your sign-in expires, the app says so when you open a Terraform Lab or press Check. Run `aws sso login --profile tftrack-admin` again.
 
-At every start, the app deletes the Lab resources and Terraform state in the sandbox account of every Attempt that is not in progress in its progress file, and lists them in its log. Each Attempt's resources are tagged with its id, so this catches anything a crash or a deleted progress file left behind. Self-test's own resources (`selftest-` ids) are left alone. So use the sandbox account with one copy of the app only: a second copy would delete the first one's resources. If your sign-in has expired at startup, the log says the sweep failed. It runs again at the next start.
+At every start, the app deletes the Lab resources, and the state in the state bucket if it exists, in the sandbox account of every Attempt that is not in progress in its progress file, and lists them in its log. Each Attempt's resources are tagged with its id, so this catches anything a crash or a deleted progress file left behind. Self-test's own resources (`selftest-` ids) are left alone. So use the sandbox account with one copy of the app only: a second copy would delete the first one's resources. If your sign-in has expired at startup, the log says the sweep failed. It runs again at the next start.
 
 ## Progress
 

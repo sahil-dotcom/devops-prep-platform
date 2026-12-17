@@ -11,6 +11,8 @@ type PathQuestion = { id: string; title: string; answers: number; latestScore: n
 type Path = {
   id: string; title: string; nextUp: { id: string; title: string } | null; review: { id: string; title: string; reason: 'gave-up' | 'hints' | 'low-score'; score?: number }[]
   levels: { level: string; complete: boolean; labs: PathLab[]; questions: PathQuestion[]; answered: number }[]
+  /** Terraform Track only: whether the state bucket exists, as the app recorded it. */
+  stateBucket?: boolean
 }
 type Answer = { id: number; answer: string; ticks: number[]; score: number; answeredAt: string; seconds: number }
 type Question = {
@@ -55,6 +57,7 @@ function TrackPage({ id }: { id: string }) {
       <a href="/">All Tracks</a>
       <h1>{path.title}</h1>
       {id === 'terraform' && <p role="note">This Track needs internet and your AWS sandbox account: see "Terraform Track setup" in the README.</p>}
+      {path.stateBucket !== undefined && <StateBucket exists={path.stateBucket} onChange={(b) => setPath((p) => p && { ...p, stateBucket: b })} />}
       <p>{path.nextUp ? <>Next up: <a href={`/labs/${path.nextUp.id}`}>{path.nextUp.title}</a></> : any ? 'Every Lab is passed.' : 'No Labs yet.'}</p>
       {any && (
         <section aria-labelledby="review">
@@ -92,6 +95,28 @@ function TrackPage({ id }: { id: string }) {
         </section>
       ))}
     </main>
+  )
+}
+
+/** Create or delete the S3 state bucket, which only the Labs that teach S3 state use. The request waits until the AWS CLI is done. */
+function StateBucket({ exists, onChange }: { exists: boolean; onChange: (exists: boolean) => void }) {
+  const [busy, setBusy] = useState<string>()
+  const [error, setError] = useState<string>()
+  const act = async (method: 'POST' | 'DELETE') => {
+    if (method === 'DELETE' && !confirm('Delete the state bucket and every state file version in it?')) return
+    setBusy(method === 'POST' ? 'Creating the state bucket' : 'Deleting the state bucket'); setError(undefined)
+    try { onChange((await api<{ stateBucket: boolean }>('/api/tracks/terraform/state-bucket', { method })).stateBucket) }
+    catch (e) { setError((e as Error).message) }
+    finally { setBusy(undefined) }
+  }
+  return (
+    <section aria-labelledby="state-bucket">
+      <h2 id="state-bucket">State bucket</h2>
+      <p>Only the three Labs that teach S3 state use it; every other Lab keeps its state with your files. It costs only while it exists, so delete it when you are done with them.</p>
+      {busy ? <p role="status"><span className="spinner" aria-hidden="true" /> {busy}…</p>
+        : <button onClick={() => act(exists ? 'DELETE' : 'POST')}>{exists ? 'Delete state bucket' : 'Create state bucket'}</button>}
+      {error && <pre role="alert" style={{ whiteSpace: 'pre-wrap' }}>{error}</pre>}
+    </section>
   )
 }
 
@@ -254,7 +279,7 @@ function LabPage({ id }: { id: string }) {
     }, 15_000)
     return () => clearInterval(timer)
   }, [attemptId, state])
-  if (error) return <main><p role="alert">Could not open this Lab: {error}</p><a href="/">Back</a></main>
+  if (error) return <main><p role="alert">Could not open this Lab: {error}</p><a href={lab ? `/tracks/${lab.track}` : '/'}>Back</a></main>
   if (!lab) return <main><p>Loading…</p></main>
   const hasBox = !rebuilding && !attempt?.setupFailed && attempt?.sandbox !== false
   const editing = hasBox && (state === 'Active' || state === 'Passed')

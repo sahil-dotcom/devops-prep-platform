@@ -21,6 +21,8 @@ export const labSchema = {
     hints: { type: 'array', items: { type: 'string', minLength: 1 } },
     checkTimeoutSeconds: { type: 'integer', minimum: 1 },
     setupTimeoutSeconds: { type: 'integer', minimum: 1 },
+    // Terraform Labs that teach S3 state: opening one needs the state bucket, and the bucket cannot be deleted while one is unfinished.
+    stateBucket: { type: 'boolean' },
   },
 } as const
 
@@ -28,7 +30,7 @@ export type Lab = {
   id: string; title: string; track: string
   level: 'beginner' | 'intermediate' | 'senior'; kind: 'lab' | 'break-and-fix'
   exampleApp: boolean; editorFiles: string[]; hints: string[]
-  checkTimeoutSeconds?: number; setupTimeoutSeconds?: number
+  checkTimeoutSeconds?: number; setupTimeoutSeconds?: number; stateBucket?: boolean
   dir: string; instructions: string
 }
 
