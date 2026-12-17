@@ -43,6 +43,14 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
   const boxes = sandboxes({ docker: new Docker(), instance, isolation })
   // Every loaded Lab, so leaving a hidden Lab's sandbox still saves the Learner's files; its Attempts reappear once it verifies.
   const attempts = attemptsModel({ db, boxes, isolation, labs: allLabs, aws, warn: (msg) => app.log.warn(msg) })
+  // Attempt changes run one at a time, guards included: otherwise two tabs, a reload during setup or StrictMode's double effect
+  // both start an Attempt, or one removes the sandbox the other is setting up. One process, so a promise chain is enough.
+  let queue: Promise<unknown> = Promise.resolve()
+  const serial = (fn: () => unknown) => {
+    const run = queue.then(fn)
+    queue = run.catch(() => {})
+    return run
+  }
 
   app.register(fastifyWebsocket)
   // Localhost app that holds the Docker socket: refuse other sites (CSRF, cross-site WebSocket) and DNS-rebound Host names.
@@ -61,10 +69,10 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
       for (const line of (await attempts.sweep(join(contentDir, AWS_TRACK, 'sweep.sh'))).split('\n')) if (line) app.log.info(`Startup sweep: ${line}`)
     } catch (e) { app.log.warn(`Startup sweep failed; Track-tagged AWS resources may be left behind: ${(e as Error).message}`) }
   }
-  app.addHook('onReady', async () => { await leaveAll(); await boxes.cleanup(); await sweep() })
+  app.addHook('onReady', () => serial(async () => { await leaveAll(); await boxes.cleanup(); await sweep() }))
   // A role chained from an Identity Center session lasts at most 1 h, and a running shell's environment cannot be refreshed: so a file, every 45 min.
   const refresh = setInterval(() => attempts.refreshCredentials().catch((e) => app.log.warn(`could not refresh AWS credentials: ${e.message}`)), 45 * 60_000)
-  app.addHook('onClose', async () => { clearInterval(refresh); await leaveAll(); await boxes.cleanup(); db.close() })
+  app.addHook('onClose', () => serial(async () => { clearInterval(refresh); await leaveAll(); await boxes.cleanup(); db.close() }))
   // Refusals the Learner can fix (wrong account, expired sign-in) keep the API's { error } shape.
   app.setErrorHandler((e, _req, reply) => { if (e instanceof Refused) return reply.code(409).send({ error: e.message }); throw e })
 
@@ -83,20 +91,20 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
     return { id, title, track, level, kind, editorFiles, instructions, hintCount: hints.length, isolation }
   })
 
-  app.post<{ Params: { id: string } }>('/api/labs/:id/attempts', async (req, reply) => {
+  app.post<{ Params: { id: string } }>('/api/labs/:id/attempts', async (req, reply) => serial(() => {
     const lab = labs.get(req.params.id)
     if (!lab) return reply.code(404).send({ error: 'no such Lab' })
     return attempts.open(lab)
-  })
+  }))
 
   // A new Attempt only after the latest one is Passed or Gave up.
-  app.post<{ Params: { id: string } }>('/api/labs/:id/attempts/new', async (req, reply) => {
+  app.post<{ Params: { id: string } }>('/api/labs/:id/attempts/new', async (req, reply) => serial(() => {
     const lab = labs.get(req.params.id)
     if (!lab) return reply.code(404).send({ error: 'no such Lab' })
     const last = attempts.latest(lab.id)
     if (last && last.state !== 'Passed' && last.state !== 'Gave up') return reply.code(409).send({ error: `this Lab already has an Attempt in ${last.state}` })
     return last ? attempts.startNew(lab) : attempts.open(lab)
-  })
+  }))
 
   /**
    * The learning path: a Track's visible Labs by Level, in content order (track.yaml's list, then unlisted Labs by id),
@@ -190,14 +198,14 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
   }
 
   // Reset and Retry setup wait until the sandbox is rebuilt and setup has run.
-  app.post<{ Params: { id: string } }>('/api/attempts/:id/reset', async (req, reply) => {
+  app.post<{ Params: { id: string } }>('/api/attempts/:id/reset', async (req, reply) => serial(() => {
     const a = inState(req.params.id, reply, 'Active', 'Passed')
     return a ? attempts.reset(a.attempt.id, a.lab) : reply
-  })
-  app.post<{ Params: { id: string } }>('/api/attempts/:id/retry', async (req, reply) => {
+  }))
+  app.post<{ Params: { id: string } }>('/api/attempts/:id/retry', async (req, reply) => serial(() => {
     const a = inState(req.params.id, reply, 'Starting')
     return a ? attempts.retry(a.attempt.id, a.lab) : reply
-  })
+  }))
 
   app.post<{ Params: { id: string } }>('/api/attempts/:id/hints', async (req, reply) => {
     const a = inState(req.params.id, reply, 'Active')
@@ -206,10 +214,10 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
     return attempts.revealHint(a.attempt.id)
   })
 
-  app.post<{ Params: { id: string } }>('/api/attempts/:id/give-up', async (req, reply) => {
+  app.post<{ Params: { id: string } }>('/api/attempts/:id/give-up', async (req, reply) => serial(() => {
     const a = inState(req.params.id, reply, 'Active')
     return a ? attempts.giveUp(a.attempt.id, a.lab) : reply
-  })
+  }))
 
   app.get<{ Params: { id: string } }>('/api/attempts/:id/solution', async (req, reply) => {
     const a = inState(req.params.id, reply, 'Gave up')
@@ -224,10 +232,10 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
     return reply.code(204).send()
   })
 
-  app.post<{ Params: { id: string } }>('/api/attempts/:id/check', async (req, reply) => {
+  app.post<{ Params: { id: string } }>('/api/attempts/:id/check', async (req, reply) => serial(async () => {
     const a = await withSandbox(req.params.id, reply)
     return a ? attempts.check(a.attempt.id, a.lab, a.box) : reply
-  })
+  }))
 
   app.get<{ Params: { id: string } }>('/api/attempts/:id/files', async (req, reply) => {
     const a = await withSandbox(req.params.id, reply)

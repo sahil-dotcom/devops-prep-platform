@@ -45,9 +45,14 @@ export function openDb(path: string) {
   mkdirSync(dirname(path), { recursive: true })
   const db = new DatabaseSync(path)
   const { user_version } = db.prepare('pragma user_version').get() as { user_version: number }
+  // Each entry and its version bump in one transaction: a half-applied entry would fail on every later start ("duplicate column").
   for (let v = user_version; v < migrations.length; v++) {
-    db.exec(migrations[v])
-    db.exec(`pragma user_version = ${v + 1}`)
+    db.exec('begin')
+    try {
+      db.exec(migrations[v])
+      db.exec(`pragma user_version = ${v + 1}`)
+      db.exec('commit')
+    } catch (e) { db.exec('rollback'); throw e }
   }
   return db
 }
