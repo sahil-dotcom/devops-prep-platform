@@ -124,6 +124,23 @@ test("the CI/CD Track's 8 Beginner Interview Questions pass the structural check
   assert.deepEqual(questions.filter((q) => q.fromLab).map((q) => q.fromLab).sort(), ['cicd-first-workflow', 'cicd-fix-triggers', 'cicd-least-privilege', 'cicd-matrix'])
 })
 
+test("the CI/CD Track's 11 Intermediate Interview Questions pass the structural check, five linked", () => {
+  const tracks = join(import.meta.dirname, '..', 'tracks')
+  const warnings: string[] = []
+  const labs = loadLabs(tracks, () => {})
+  const questions = [...loadQuestions(tracks, labs, (m) => warnings.push(m)).values()].filter((q) => q.track === 'cicd' && q.level === 'intermediate')
+  assert.deepEqual(warnings, [])
+  assert.equal(questions.length, 11)
+  assert.ok(questions.every((q) => q.id.startsWith('cicd-') && !labs.has(q.id) && q.followUps.length > 0))
+  assert.deepEqual(questions.filter((q) => q.fromLab).map((q) => `${q.fromLab} ${q.file}`).sort(), [
+    'cicd-composite-action .github/actions/setup-app/action.yml',
+    'cicd-oidc-deploy .github/workflows/deploy.yml',
+    'cicd-reusable-secrets .github/workflows/publish.yml',
+    'cicd-speed-up-ci .github/workflows/ci.yml',
+    'cicd-speed-up-ci .github/workflows/ci.yml',
+  ])
+})
+
 test("the CI/CD Track's 11 Senior Interview Questions pass the structural check, five linked", () => {
   const tracks = join(import.meta.dirname, '..', 'tracks')
   const warnings: string[] = []
