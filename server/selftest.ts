@@ -41,9 +41,9 @@ async function steps(boxes: Sandboxes, n: number, dir: string, track: string, id
   const env = aws && labEnv(aws.config, aws.attemptId, 'script')
   try {
     if (aws) await writeCredentials(boxes, box, aws.credentials)
-    const failed = await solve(boxes, box, lab, hasOverlay, hasScript, env)
-    // Step 7 runs whatever steps 2 to 5 did, so a failed run cleans up too, and its leak is reported beside the first failure.
-    const leaked = aws && await teardown(boxes, box, lab, env!, aws)
+    let failed: string | undefined, leaked: string | undefined
+    // Step 7 runs whatever steps 2 to 5 did (a throw included), so a failed run cleans up too, and its leak is reported beside the first failure.
+    try { failed = await solve(boxes, box, lab, hasOverlay, hasScript, env) } finally { if (aws) leaked = await teardown(boxes, box, lab, env!, aws) }
     return [failed, leaked].filter(Boolean).join('\n') || undefined
   } finally {
     await boxes.destroy(n)
