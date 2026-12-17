@@ -123,3 +123,14 @@ test("the CI/CD Track's 8 Beginner Interview Questions pass the structural check
   assert.ok(questions.every((q) => q.id.startsWith('cicd-') && !labs.has(q.id) && q.followUps.length > 0))
   assert.deepEqual(questions.filter((q) => q.fromLab).map((q) => q.fromLab).sort(), ['cicd-first-workflow', 'cicd-fix-triggers', 'cicd-least-privilege', 'cicd-matrix'])
 })
+
+test("the CI/CD Track's 11 Senior Interview Questions pass the structural check, five linked", () => {
+  const tracks = join(import.meta.dirname, '..', 'tracks')
+  const warnings: string[] = []
+  const labs = loadLabs(tracks, () => {})
+  const questions = [...loadQuestions(tracks, labs, (m) => warnings.push(m)).values()].filter((q) => q.track === 'cicd' && q.level === 'senior')
+  assert.deepEqual(warnings, [])
+  assert.equal(questions.length, 11)
+  assert.ok(questions.every((q) => q.id.startsWith('cicd-') && !labs.has(q.id) && q.followUps.length > 0))
+  assert.deepEqual(questions.filter((q) => q.fromLab).map((q) => q.fromLab).sort(), ['cicd-oidc-deploy', 'cicd-pin-actions', 'cicd-reusable-inputs', 'cicd-reusable-inputs', 'cicd-safe-pr-target'])
+})
