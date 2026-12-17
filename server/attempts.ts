@@ -90,6 +90,13 @@ export async function teardownLab(boxes: Sandboxes, box: string, lab: Lab, env?:
   return r.code === 0 ? undefined : failureLog(r, 'teardown', TEARDOWN_TIMEOUT)
 }
 
+/** The Lab-role credentials file in a sandbox. Written whole, then renamed, so a running terraform never reads half a file. Never in /lab: not an editor file, never in a saved copy. */
+export async function writeCredentials(boxes: Sandboxes, box: string, c: AwsCredentials) {
+  const r = await boxes.run(box, ['sh', '-c', 'umask 077 && mkdir -p /root/.aws && cat > /root/.aws/.credentials.new && mv /root/.aws/.credentials.new /root/.aws/credentials'],
+    { stdin: Buffer.from(credentialsFile(c)) })
+  if (r.code !== 0) throw new Error(`writing the AWS credentials into the sandbox failed: ${r.stderr}`)
+}
+
 /** Run check.sh and parse its results. */
 export async function runCheck(boxes: Sandboxes, box: string, lab: Lab, env?: string[]): Promise<{ results: Result[]; error?: string; log: string }> {
   const timeout = lab.checkTimeoutSeconds ?? 180
@@ -126,12 +133,7 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
   const attemptId = (id: number) => `${install}-${id}`
   /** Fresh Lab-role credentials for a Terraform Attempt, undefined for other Tracks. Throws Refused. */
   const credentials = (id: number, lab: Lab) => lab.track === AWS_TRACK ? labCredentials(aws, attemptId(id)) : undefined
-  // Written whole, then renamed, so a running terraform never reads half a file. Never in /lab: not an editor file, never in a saved copy.
-  async function putCredentials(box: string, c: AwsCredentials) {
-    const r = await boxes.run(box, ['sh', '-c', 'umask 077 && mkdir -p /root/.aws && cat > /root/.aws/.credentials.new && mv /root/.aws/.credentials.new /root/.aws/credentials'],
-      { stdin: Buffer.from(credentialsFile(c)) })
-    if (r.code !== 0) throw new Error(`writing the AWS credentials into the sandbox failed: ${r.stderr}`)
-  }
+  const putCredentials = (box: string, c: AwsCredentials) => writeCredentials(boxes, box, c)
   /** Rewrite a running Terraform sandbox's credentials: before Check (and teardown), and every 45 min. */
   async function rewriteCredentials(id: number, lab: Lab, box: string) {
     const c = await credentials(id, lab)

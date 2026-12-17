@@ -1,0 +1,9 @@
+{
+  "passed": true,
+  "ranAt": "2026-12-17T19:28:22.995Z",
+  "contentHash": "e26ed438c37c8399174ff2119138bf7e007377e8ef8285323afa762154e050f8",
+  "warnings": [
+    "main.tf:1 terraform_required_version: terraform \"required_version\" attribute is required",
+    "main.tf:12 terraform_required_providers: Missing version constraint for provider \"aws\" in `required_providers`"
+  ]
+}

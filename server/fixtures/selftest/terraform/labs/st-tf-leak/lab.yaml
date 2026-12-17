@@ -1,0 +1,8 @@
+id: st-tf-leak
+title: "Self-test fixture: st-tf-leak"
+track: terraform
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: []
+hints: []

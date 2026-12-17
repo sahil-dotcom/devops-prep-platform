@@ -12,7 +12,7 @@
     "start": "node --env-file-if-exists=.env server/main.ts",
     "test": "LOG_LEVEL=silent node --test \"server/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
-    "selftest": "node server/selftest.ts"
+    "selftest": "node --env-file-if-exists=.env server/selftest.ts"
   },
   "dependencies": {
     "@aws-sdk/client-sts": "^3.1191.0",

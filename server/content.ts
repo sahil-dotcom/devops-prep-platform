@@ -107,7 +107,8 @@ export function unverified(lab: Lab): string | undefined {
 
 /**
  * sha256 over every file in a Lab folder (path and bytes) except selftest.json, plus the Example App when lab.yaml has exampleApp: true,
- * plus the Track's sandbox folder when the Track has its own image, so editing the app or the image makes the Labs that use it stale.
+ * plus the Track's sandbox folder when the Track has its own image, and the Terraform Track's sweep.sh,
+ * so editing the app, the image or the sweep makes the Labs that use it stale.
  */
 export function contentHash(dir: string) {
   const h = createHash('sha256')
@@ -119,7 +120,8 @@ export function contentHash(dir: string) {
   let usesApp = false
   try { usesApp = parse(readFileSync(join(dir, 'lab.yaml'), 'utf8'))?.exampleApp === true } catch { /* an unreadable lab.yaml fails loading anyway */ }
   if (usesApp && existsSync(exampleAppDir(dir))) hashDir(exampleAppDir(dir), '../../example-app/')
-  const sandbox = join(dir, '..', '..', 'sandbox')
-  if (OWN_IMAGE.has(basename(join(dir, '..', '..'))) && existsSync(sandbox)) hashDir(sandbox, '../../sandbox/')
+  const track = basename(join(dir, '..', '..')), sandbox = join(dir, '..', '..', 'sandbox'), sweep = join(dir, '..', '..', 'sweep.sh')
+  if (OWN_IMAGE.has(track) && existsSync(sandbox)) hashDir(sandbox, '../../sandbox/')
+  if (track === AWS_TRACK && existsSync(sweep)) h.update('../../sweep.sh\0').update(readFileSync(sweep))
   return h.digest('hex')
 }

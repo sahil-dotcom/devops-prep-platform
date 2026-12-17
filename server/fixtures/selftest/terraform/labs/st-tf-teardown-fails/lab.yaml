@@ -1,0 +1,8 @@
+id: st-tf-teardown-fails
+title: "Self-test fixture: st-tf-teardown-fails"
+track: terraform
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: []
+hints: []

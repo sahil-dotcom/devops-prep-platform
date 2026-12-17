@@ -2,14 +2,15 @@
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import Docker from 'dockerode'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fixturesDir } from './test-helpers.ts'
 import { contentHash } from './content.ts'
 import { sandboxes } from './sandbox.ts'
-import { selfTest } from './selftest.ts'
+import { selfTest, type Leftovers, type SelfTestOptions } from './selftest.ts'
+import type { AwsConfig } from './aws.ts'
 
 const boxes = sandboxes({ docker: new Docker(), instance: `test-${randomUUID().slice(0, 8)}`, isolation: 'sysbox' })
 const tmp = mkdtempSync(join(tmpdir(), 'dip-selftest-'))
@@ -95,7 +96,58 @@ test('a Terraform Lab gets the Terraform sandbox: its tools work and init instal
 
   const contentDir = join(tmp, 'terraform')
   cpSync(join(import.meta.dirname, 'fixtures', 'selftest', 'terraform', 'labs', 'st-terraform'), join(contentDir, 'terraform', 'labs', 'st-terraform'), { recursive: true })
-  const [r] = await selfTest(offline, contentDir, 'st-terraform')
+  const aws = fakeAws()
+  const [r] = await selfTest(offline, contentDir, 'st-terraform', { aws: aws.config, leftovers: aws.leftovers })
   assert.equal(r.reason, undefined)
   assert.equal(r.passed, true)
+  assert.equal(aws.looked.length, 1, 'step 7 looked once: nothing was left')
+  assert.match(aws.looked[0], /^selftest-[0-9a-f]{8}$/, 'a fresh AttemptId, short enough for bucket names')
+  assert.deepEqual(aws.sessions, [`attempt-${aws.looked[0]}`], 'the Lab role, for that AttemptId')
+})
+
+/**
+ * A fake AWS: AssumeRole hands out fixed credentials, and the GetResources lookup reports the ARNs in /lab/leaked,
+ * which a fixture's teardown.sh writes. Records the session names and the AttemptIds looked up.
+ */
+function fakeAws() {
+  const sessions: string[] = [], looked: string[] = []
+  const config: AwsConfig = {
+    profile: 'tftrack-admin', accountId: '111122223333', region: 'us-east-1',
+    assumeRole: async (s) => { sessions.push(s); return { account: '111122223333', credentials: { accessKeyId: 'AKIAFAKE', secretAccessKey: 'fake', sessionToken: 'fake' } } },
+  }
+  const leftovers: Leftovers = async (run, attemptId) => {
+    looked.push(attemptId)
+    return (await run(['sh', '-c', 'cat /lab/leaked 2>/dev/null || true'])).stdout.split('\n').filter(Boolean)
+  }
+  return { sessions, looked, config, leftovers }
+}
+
+async function tfRun(id: string, opts: SelfTestOptions) {
+  const contentDir = join(tmp, `${id}-${randomUUID().slice(0, 8)}`)
+  cpSync(join(import.meta.dirname, 'fixtures', 'selftest', 'terraform', 'labs', id), join(contentDir, 'terraform', 'labs', id), { recursive: true })
+  const [r] = await selfTest(boxes, contentDir, id, opts)
+  return { ...r, dir: join(contentDir, 'terraform', 'labs', id) }
+}
+
+test('without AWS credentials a Terraform Lab is skipped with a message, not failed, and its selftest.json is left alone', async () => {
+  const r = await tfRun('st-tf-leak', {})
+  assert.equal(r.skipped, true)
+  assert.match(r.reason ?? '', /needs AWS/)
+  assert.ok(!existsSync(join(r.dir, 'selftest.json')))
+})
+
+test('a Terraform Lab whose teardown leaves a resource fails step 7, after the 15 s retry window', async () => {
+  const aws = fakeAws()
+  const r = await tfRun('st-tf-leak', { aws: aws.config, leftovers: aws.leftovers })
+  assert.equal(r.passed, false)
+  assert.equal(r.reason, `step 7: teardown left arn:aws:s3:::tftrack-leak-${aws.looked[0]}`)
+  assert.ok(aws.looked.length > 1, 'looked again before failing')
+  assert.equal(JSON.parse(readFileSync(join(r.dir, 'selftest.json'), 'utf8')).passed, false)
+})
+
+test('a Terraform Lab whose teardown exits non-zero fails step 7', async () => {
+  const aws = fakeAws()
+  const r = await tfRun('st-tf-teardown-fails', { aws: aws.config, leftovers: aws.leftovers })
+  assert.equal(r.passed, false)
+  assert.match(r.reason ?? '', /^step 7: destroy failed\n+\[teardown exited with code 1\]$/)
 })

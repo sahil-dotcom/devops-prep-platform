@@ -53,3 +53,10 @@ export const labEnv = (aws: AwsConfig, attemptId: string, kind: EnvKind) => [
 /** The shared credentials file the AWS CLI and the Terraform AWS provider read. */
 export const credentialsFile = (c: AwsCredentials) =>
   `[default]\naws_access_key_id = ${c.accessKeyId}\naws_secret_access_key = ${c.secretAccessKey}\naws_session_token = ${c.sessionToken}\n`
+
+/** The Terraform Track's AWS settings from .env (README, "Terraform Track setup"), or undefined when they are not set. */
+export function awsFromEnv({ AWS_PROFILE: profile, TFTRACK_ACCOUNT_ID: accountId, TFTRACK_REGION: region, TFTRACK_ROLE_ARN: roleArn }: NodeJS.ProcessEnv): AwsConfig | undefined {
+  if (!profile || !accountId || !roleArn) return undefined
+  region ||= 'us-east-1'
+  return { profile, accountId, region, assumeRole: stsAssumeRole({ profile, roleArn, region }) }
+}

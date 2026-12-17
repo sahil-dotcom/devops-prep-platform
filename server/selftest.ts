@@ -1,50 +1,94 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import Docker from 'dockerode'
-import { contentHash, labDirs, loadLab } from './content.ts'
-import { sandboxes, type Sandboxes } from './sandbox.ts'
-import { runCheck, runScript, setupLab, type Result } from './attempts.ts'
+import { contentHash, labDirs, loadLab, type Lab } from './content.ts'
+import { sandboxes, type RunResult, type Sandboxes } from './sandbox.ts'
+import { runCheck, runScript, setupLab, teardownLab, writeCredentials, type Result } from './attempts.ts'
+import { AWS_TRACK, awsFromEnv, labCredentials, labEnv, Refused, type AwsConfig, type AwsCredentials } from './aws.ts'
 import { validate } from './validate.ts'
 
 export type SelfTest = { passed: boolean; ranAt: string; contentHash: string; warnings: string[] }
-export type SelfTestRun = SelfTest & { track: string; id: string; reason?: string }
+/** A skipped run (a Terraform Lab with no usable AWS credentials) has its message in `reason` and writes no selftest.json. */
+export type SelfTestRun = SelfTest & { track: string; id: string; reason?: string; skipped?: true }
+/** The ARNs of the resources still tagged with an AttemptId, looked up with `run` (a command in the Lab's sandbox, with its credentials). Tests pass a fake. */
+export type Leftovers = (run: (cmd: string[]) => Promise<RunResult>, attemptId: string) => Promise<string[]>
+export type SelfTestOptions = { aws?: AwsConfig; leftovers?: Leftovers }
+
+/** The real lookup: GetResources with the AWS CLI in the sandbox. The Lab role may call it (ADR 0003). */
+export const getResources: Leftovers = async (run, attemptId) => {
+  const r = await run(['aws', 'resourcegroupstaggingapi', 'get-resources', '--tag-filters', `Key=AttemptId,Values=${attemptId}`,
+    '--query', 'ResourceTagMappingList[].ResourceARN', '--output', 'text'])
+  if (r.code !== 0) throw new Error(`GetResources failed: ${`${r.stdout}${r.stderr}`.trim()}`)
+  return r.stdout.split(/\s+/).filter((a) => a && a !== 'None')
+}
+
+/** A Terraform run's AttemptId, its Lab-role credentials, and the lookup for step 7. */
+type AwsRun = { config: AwsConfig; attemptId: string; credentials: AwsCredentials; leftovers: Leftovers }
+const LEFTOVER_WINDOW = 15_000
 
 const ids = (rs: Result[]) => rs.map((r) => r.id).sort().join(', ')
 const failing = (rs: Result[]) => rs.filter((r) => !r.pass).map((r) => r.id).join(', ')
 
-/** Steps 1 to 5 in a fresh sandbox. Returns why the Lab fails, or undefined when it passes. */
-async function steps(boxes: Sandboxes, n: number, dir: string, track: string, id: string): Promise<string | undefined> {
+/** Steps 1 to 5, then step 7 for a Terraform Lab, in a fresh sandbox. Returns why the Lab fails, or undefined when it passes. */
+async function steps(boxes: Sandboxes, n: number, dir: string, track: string, id: string, aws?: AwsRun): Promise<string | undefined> {
   const lab = loadLab(dir, track, id)
   if (typeof lab === 'string') return `step 1: ${lab}`
   const hasOverlay = existsSync(join(dir, 'solution')), hasScript = existsSync(join(dir, 'solution.sh'))
   if (!hasOverlay && !hasScript) return 'step 4: the Lab has no Solution (a solution/ folder or solution.sh)'
   const box = await boxes.create(n, track)
+  const env = aws && labEnv(aws.config, aws.attemptId, 'script')
   try {
-    const setupLog = await setupLab(boxes, box, lab)
-    if (setupLog !== undefined) return `step 2: ${setupLog.trim()}`
-    for (const f of lab.editorFiles)
-      if ((await boxes.run(box, ['test', '-f', f], { workdir: '/lab' })).code !== 0) return `step 1: editor file ${f} does not exist after setup`
-
-    const untouched = await runCheck(boxes, box, lab)
-    if (untouched.error) return `step 3: on the untouched state ${untouched.error}`
-    if (untouched.results.every((r) => r.pass)) return 'step 3: the untouched state already passes every criterion'
-
-    if (hasOverlay) await boxes.putDir(box, join(dir, 'solution'), '/lab')
-    if (hasScript) {
-      const r = await runScript(boxes, box, lab, 'solution.sh', lab.setupTimeoutSeconds ?? 120)
-      if (r.code !== 0) return `step 4: solution.sh ${r.timedOut ? 'timed out' : `exited with code ${r.code}`}: ${`${r.stdout}${r.stderr}`.trim()}`
-    }
-
-    // Steps 4 and 5: the solved state passes twice, with the untouched state's criterion ids.
-    for (const step of [4, 5]) {
-      const solved = await runCheck(boxes, box, lab)
-      if (solved.error) return `step ${step}: on the solved state ${solved.error}`
-      if (ids(solved.results) !== ids(untouched.results)) return `step ${step}: criterion ids changed from [${ids(untouched.results)}] to [${ids(solved.results)}]`
-      if (!solved.results.every((r) => r.pass)) return `step ${step}: the Solution fails ${failing(solved.results)}${step === 5 ? ' on a second check' : ''}\n${solved.log.trim()}`
-    }
+    if (aws) await writeCredentials(boxes, box, aws.credentials)
+    const failed = await solve(boxes, box, lab, hasOverlay, hasScript, env)
+    // Step 7 runs whatever steps 2 to 5 did, so a failed run cleans up too, and its leak is reported beside the first failure.
+    const leaked = aws && await teardown(boxes, box, lab, env!, aws)
+    return [failed, leaked].filter(Boolean).join('\n') || undefined
   } finally {
     await boxes.destroy(n)
+  }
+}
+
+/** Step 7: teardown.sh exits 0, then the lookup finds nothing tagged with the AttemptId within the retry window. */
+async function teardown(boxes: Sandboxes, box: string, lab: Lab, env: string[], { attemptId, leftovers }: AwsRun) {
+  const log = await teardownLab(boxes, box, lab, env)
+  if (log !== undefined) return `step 7: ${log.trim()}`
+  const run = (cmd: string[]) => boxes.run(box, cmd, { env })
+  const deadline = Date.now() + LEFTOVER_WINDOW
+  try {
+    for (;;) {
+      const left = await leftovers(run, attemptId)
+      if (left.length === 0) return
+      if (Date.now() > deadline) return `step 7: teardown left ${left.join(', ')}`
+      await sleep(3000) // GetResources is eventually consistent: a deleted resource can be listed for a few seconds
+    }
+  } catch (e) { return `step 7: ${(e as Error).message}` }
+}
+
+/** Steps 2 to 5 in a running sandbox. */
+async function solve(boxes: Sandboxes, box: string, lab: Lab, hasOverlay: boolean, hasScript: boolean, env?: string[]): Promise<string | undefined> {
+  const setupLog = await setupLab(boxes, box, lab, env)
+  if (setupLog !== undefined) return `step 2: ${setupLog.trim()}`
+  for (const f of lab.editorFiles)
+    if ((await boxes.run(box, ['test', '-f', f], { workdir: '/lab' })).code !== 0) return `step 1: editor file ${f} does not exist after setup`
+
+  const untouched = await runCheck(boxes, box, lab, env)
+  if (untouched.error) return `step 3: on the untouched state ${untouched.error}`
+  if (untouched.results.every((r) => r.pass)) return 'step 3: the untouched state already passes every criterion'
+
+  if (hasOverlay) await boxes.putDir(box, join(lab.dir, 'solution'), '/lab')
+  if (hasScript) {
+    const r = await runScript(boxes, box, lab, 'solution.sh', lab.setupTimeoutSeconds ?? 120, env)
+    if (r.code !== 0) return `step 4: solution.sh ${r.timedOut ? 'timed out' : `exited with code ${r.code}`}: ${`${r.stdout}${r.stderr}`.trim()}`
+  }
+
+  // Steps 4 and 5: the solved state passes twice, with the untouched state's criterion ids.
+  for (const step of [4, 5]) {
+    const solved = await runCheck(boxes, box, lab, env)
+    if (solved.error) return `step ${step}: on the solved state ${solved.error}`
+    if (ids(solved.results) !== ids(untouched.results)) return `step ${step}: criterion ids changed from [${ids(untouched.results)}] to [${ids(solved.results)}]`
+    if (!solved.results.every((r) => r.pass)) return `step ${step}: the Solution fails ${failing(solved.results)}${step === 5 ? ' on a second check' : ''}\n${solved.log.trim()}`
   }
 }
 
@@ -63,12 +107,25 @@ async function lint(dir: string) {
   return warnings
 }
 
-/** Self-test every Lab under contentDir, or only the one with id `only`, and write each Lab's selftest.json. */
-export async function selfTest(boxes: Sandboxes, contentDir: string, only?: string): Promise<SelfTestRun[]> {
+/**
+ * Self-test every Lab under contentDir, or only the one with id `only`, and write each Lab's selftest.json.
+ * A Terraform Lab runs on real AWS as a fresh AttemptId with the Lab role, and is skipped when that is refused (no AWS settings, or an expired sign-in).
+ */
+export async function selfTest(boxes: Sandboxes, contentDir: string, only?: string, { aws, leftovers = getResources }: SelfTestOptions = {}): Promise<SelfTestRun[]> {
   const runs: SelfTestRun[] = []
   for (const [n, { track, id, dir }] of labDirs(contentDir).filter((l) => !only || l.id === only).entries()) {
     const hash = contentHash(dir) // before the run, so an edit during the run makes the result stale
-    const reason = await steps(boxes, n + 1, dir, track, id)
+    let awsRun: AwsRun | undefined
+    if (track === AWS_TRACK) {
+      // At most 8 random characters: tf-first-bucket's bucket name is 55 plus the AttemptId's part after the first hyphen, and S3 allows 63.
+      const attemptId = `selftest-${randomUUID().slice(0, 8)}`
+      try { awsRun = { config: aws!, attemptId, credentials: await labCredentials(aws, attemptId), leftovers } } catch (e) {
+        if (!(e instanceof Refused)) throw e
+        runs.push({ passed: false, ranAt: new Date().toISOString(), contentHash: hash, warnings: [], track, id, reason: e.message, skipped: true })
+        continue
+      }
+    }
+    const reason = await steps(boxes, n + 1, dir, track, id, awsRun)
     const result: SelfTest = { passed: !reason, ranAt: new Date().toISOString(), contentHash: hash, warnings: await lint(dir) }
     writeFileSync(join(dir, 'selftest.json'), JSON.stringify(result, null, 2) + '\n')
     runs.push({ ...result, track, id, reason })
@@ -84,11 +141,11 @@ if (import.meta.main) {
     isolation: process.env.SANDBOX_ISOLATION === 'privileged' ? 'privileged' : 'sysbox',
   })
   let runs: SelfTestRun[] = []
-  try { runs = await selfTest(boxes, contentDir, only) } finally { await boxes.cleanup() }
+  try { runs = await selfTest(boxes, contentDir, only, { aws: awsFromEnv(process.env) }) } finally { await boxes.cleanup() }
   if (only && runs.length === 0) { console.error(`no Lab ${only} under ${contentDir}`); process.exit(2) }
   for (const r of runs) {
-    console.log(`${r.passed ? 'PASS' : 'FAIL'} ${r.track}/${r.id}${r.reason ? `: ${r.reason}` : ''}`)
+    console.log(`${r.skipped ? 'SKIP' : r.passed ? 'PASS' : 'FAIL'} ${r.track}/${r.id}${r.reason ? `: ${r.reason}` : ''}`)
     for (const w of r.warnings) console.log(`  warning: ${w}`)
   }
-  process.exit(runs.every((r) => r.passed) ? 0 : 1)
+  process.exit(runs.every((r) => r.passed || r.skipped) ? 0 : 1)
 }

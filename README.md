@@ -134,6 +134,9 @@ npm test             # API tests (in-process Fastify, a fresh SQLite file per te
 npm run typecheck
 npm run dev:server   # API on 127.0.0.1:3300
 npm run dev:web      # Vite dev server, proxies /api to the API
+npm run selftest [lab-id]   # self-test every Lab, or one, and write its selftest.json
 ```
+
+Self-test runs Terraform Labs on the real sandbox account, with the Lab role and `.env` as the app uses them, as a fresh `selftest-<random>` AttemptId. After the Solution passes, it runs `teardown.sh` and fails the Lab if anything tagged with that AttemptId is left. Without the `.env` settings, or with an expired sign-in, Terraform Labs are skipped, not failed.
 
 Run the dev server with the Compose `app` stopped (`docker compose stop app`), since both use port 3300.

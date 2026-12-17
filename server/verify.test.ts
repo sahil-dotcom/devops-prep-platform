@@ -29,6 +29,22 @@ test('a Lab is verified only when its selftest.json passed for its current conte
   assert.equal(unverified(lab), 'its last self-test failed')
 })
 
+test('editing the Terraform sandbox image, sweep.sh or teardown.sh makes a verified Terraform Lab stale', (t) => {
+  const contentDir = mkdtempSync(join(tmpdir(), 'dip-verify-'))
+  t.after(() => rmSync(contentDir, { recursive: true, force: true }))
+  const track = join(contentDir, 'terraform'), dir = join(track, 'labs', 'st-terraform')
+  cpSync(join(import.meta.dirname, 'fixtures', 'selftest', 'terraform', 'labs', 'st-terraform'), dir, { recursive: true })
+  cpSync(join(import.meta.dirname, '..', 'tracks', 'terraform', 'sandbox'), join(track, 'sandbox'), { recursive: true })
+  cpSync(join(import.meta.dirname, '..', 'tracks', 'terraform', 'sweep.sh'), join(track, 'sweep.sh'))
+  const lab = loadLab(dir, 'terraform', 'st-terraform') as Lab
+  for (const f of [join(track, 'sandbox', 'Dockerfile'), join(track, 'sweep.sh'), join(dir, 'teardown.sh')]) {
+    markVerified(contentDir)
+    assert.equal(unverified(lab), undefined)
+    appendFileSync(f, '\n# edited\n')
+    assert.equal(unverified(lab), 'its content changed since its last self-test', f)
+  }
+})
+
 test('a Lab edited after self-test is hidden, then reappears with its Attempts after self-test runs again', async (t) => {
   const { app, dbPath, instance, contentDir } = await testApp(t)
   const a = (await app.inject({ method: 'POST', url: '/api/labs/fixture-basic/attempts' })).json().id
