@@ -3,10 +3,7 @@
 exec python3 -B - <<'PY'
 import glob
 import re
-import sys
-sys.path.insert(0, "/opt/cicd")
-import yaml
-from cicd import criterion, fail, job_permissions, lint, load
+from cicd import criterion, fail, job_permissions, lint_criterion, load_or_fail, runs_app_tests
 
 PRIVILEGED = {"pull_request_target", "workflow_run"}
 # Expressions a PR author controls (actionlint's untrusted inputs that matter here), and refs that point at the PR's code.
@@ -15,22 +12,14 @@ UNTRUSTED = re.compile(r"github\.event\.pull_request\.(title|body|head\.ref|head
 PR_HEAD = re.compile(r"github\.event\.pull_request\.head|github\.event\.workflow_run\.head|github\.head_ref|refs/pull/")
 
 
-@criterion("lint", "actionlint reports no problems")
-def _():
-    findings = lint(root=".")
-    if findings:
-        f = findings[0]
-        fail(f["message"] + (f" (and {len(findings) - 1} more)" if len(findings) > 1 else ""), f["filepath"], f["line"])
+lint_criterion()
 
 
 def workflows():
     """Every workflow as (path, doc, its events), skipping files that hold no workflow yet."""
     out = []
     for path in sorted(glob.glob(".github/workflows/*.y*ml")):
-        try:
-            d = load(path)
-        except yaml.YAMLError:
-            fail(f"{path} is not valid YAML: see lint", path)
+        d = load_or_fail(path)
         if not isinstance(d, dict) or not isinstance(d.get("jobs"), dict):
             continue
         on = d.get("on")
@@ -50,7 +39,7 @@ def is_checkout(s):
 
 
 def runs_tests(d):
-    return any("-m unittest" in str(s.get("run", "")) for _, s in steps(d))
+    return any(runs_app_tests(s.get("run")) for _, s in steps(d))
 
 
 def commenting():

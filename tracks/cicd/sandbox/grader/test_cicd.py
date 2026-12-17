@@ -6,7 +6,8 @@ import os
 import tempfile
 import unittest
 
-from cicd import SCOPES, criterion, expand_matrix, fail, glob_match, job_permissions, lint, load, uses_refs
+from cicd import (SCOPES, criterion, eval_expr, expand_matrix, fail, glob_match, job_permissions, lint, lint_criterion, load,
+                  load_or_fail, runs_app_tests, uses_refs)
 
 
 TMP = tempfile.TemporaryDirectory()  # removed at exit, so the image build leaves no test folders behind
@@ -119,6 +120,66 @@ def printed(check):
     with contextlib.redirect_stdout(out):
         criterion("c", "A criterion")(check)
     return [json.loads(line) for line in out.getvalue().splitlines()]
+
+
+class LoadOrFail(unittest.TestCase):
+    def test_a_missing_file_or_broken_yaml_fails_the_criterion_naming_the_file(self):
+        root = tree({"bad.yml": "on: [push\n"})
+        for path, message in (("gone.yml", "does not exist"), ("bad.yml", "is not valid YAML: see lint")):
+            [r] = printed(lambda: load_or_fail(os.path.join(root, path)))
+            self.assertEqual((r["pass"], r["message"], r["file"]), (False, f"{os.path.join(root, path)} {message}", os.path.join(root, path)))
+
+    def test_a_good_file_loads(self):
+        self.assertEqual(load_or_fail(os.path.join(tree({"w.yml": "on: push\n"}), "w.yml")), {"on": "push"})
+
+
+class LintCriterion(unittest.TestCase):
+    def lines(self, root):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            lint_criterion(root)
+        return [json.loads(line) for line in out.getvalue().splitlines()]
+
+    def test_the_first_finding_fails_it_with_the_count_of_the_rest(self):
+        bad = "on: push\njobs:\n  a:\n    uses: ./.github/workflows/gone.yml\n  b:\n    uses: ./.github/workflows/gone2.yml\n"
+        [r] = self.lines(tree({".github/workflows/ci.yml": bad}))
+        self.assertEqual((r["id"], r["title"], r["pass"], r["file"], r["line"]), ("lint", "actionlint reports no problems", False, ".github/workflows/ci.yml", 4))
+        self.assertTrue(r["message"].endswith(" (and 1 more)"), r["message"])
+
+    def test_a_clean_tree_passes(self):
+        self.assertEqual(self.lines(tree({".github/workflows/python-ci.yml": CALLEE})), [{"id": "lint", "title": "actionlint reports no problems", "pass": True}])
+
+
+class RunsAppTests(unittest.TestCase):
+    def test_discovery_of_app_passes(self):
+        for run in ("python -m unittest discover -s app", "python3 -m unittest discover -s ./app -v", "python -m unittest discover --start-directory=app/",
+                    "pip install -r app/requirements.txt\npython -m unittest discover -v -p 'test_*.py' -s 'app'", "python -m unittest discover app"):
+            self.assertTrue(runs_app_tests(run), run)
+
+    def test_a_bare_unittest_or_another_folder_fails(self):
+        # From the repo root a bare `python -m unittest` runs 0 tests: app/ has no __init__.py.
+        for run in ("python -m unittest", "python -m unittest discover", "python -m unittest discover -s tests", "echo -m unittest discover -s apps", None):
+            self.assertFalse(runs_app_tests(run), run)
+
+
+PR = {"github.event_name": "pull_request", "github.ref": "refs/pull/7/merge", "github.ref_name": "7/merge", "github.head_ref": "feature"}
+
+
+class EvalExpr(unittest.TestCase):
+    def test_comparisons_logic_and_precedence(self):
+        for text, value in (("${{ github.event_name == 'pull_request' }}", True), ("${{ 'PULL_REQUEST' == github.event_name }}", True),
+                            ("${{ github.ref != 'refs/heads/main' }}", True), ("${{ !(github.event_name == 'push') }}", True),
+                            ("${{ github.event_name == 'push' || github.ref_name == '7/merge' }}", True),
+                            ("${{ github.event_name == 'pull_request' && github.ref == 'refs/heads/main' }}", False),
+                            ("${{ !github.head_ref }}", False), ("${{ github.head_ref || github.ref }}", "feature"),
+                            ("${{ startsWith(github.ref, 'refs/pull/') }}", True), ("${{ contains(github.ref, 'heads') }}", False),
+                            ("${{ github.base_ref }}", None), ("${{ 'it''s' == 'IT''S' }}", True), ("${{ true && 1 }}", 1)):
+            self.assertEqual(eval_expr(text, PR), value, text)
+
+    def test_what_it_cannot_read_is_an_error(self):
+        for text in ("${{ github.ref == }}", "${{ fromJSON('x') }}", "${{ github.ref ~ 'x' }}", "${{ (true }}"):
+            with self.assertRaises(ValueError, msg=text):
+                eval_expr(text, PR)
 
 
 class Criterion(unittest.TestCase):

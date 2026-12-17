@@ -64,6 +64,7 @@ function actionlint(file: string, content: string, files: EditorFile[]): Promise
     }
   } catch (e) { rmSync(dir, { recursive: true, force: true }); return Promise.reject(e) }
   return new Promise<Result[]>((ok, fail) => {
+    // The same flags as lint() in tracks/cicd/sandbox/grader/cicd.py, so the editor and the check agree.
     execFile(process.env.ACTIONLINT ?? 'actionlint', ['-shellcheck=', '-pyflakes=', '-format', '{{json .}}', file], { cwd: dir, timeout: 5000 }, (err, out, stderr) => {
       let findings: ActionlintFinding[]
       try { findings = JSON.parse(out) } catch { return fail(new Error(`actionlint failed: ${stderr || err?.message}`)) }

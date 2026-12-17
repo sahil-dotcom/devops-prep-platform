@@ -3,10 +3,7 @@
 exec python3 -B - <<'PY'
 import json
 import re
-import sys
-sys.path.insert(0, "/opt/cicd")
-import yaml
-from cicd import criterion, fail, job_permissions, lint, load
+from cicd import criterion, fail, job_permissions, lint_criterion, load_or_fail
 
 WF, POLICY = ".github/workflows/deploy.yml", "trust-policy.json"
 ROLE = "arn:aws:iam::123456789012:role/gha-deploy"
@@ -17,19 +14,11 @@ STATIC = re.compile(r"aws[-_]access[-_]key[-_]id|aws[-_]secret[-_]access[-_]key|
 MAIN = re.compile(r"github\.ref\s*==\s*['\"]refs/heads/main['\"]|github\.ref_name\s*==\s*['\"]main['\"]")
 
 
-@criterion("lint", "actionlint reports no problems")
-def _():
-    findings = lint(root=".")
-    if findings:
-        f = findings[0]
-        fail(f["message"] + (f" (and {len(findings) - 1} more)" if len(findings) > 1 else ""), f["filepath"], f["line"])
+lint_criterion()
 
 
 def doc():
-    try:
-        d = load(WF)
-    except yaml.YAMLError:
-        fail(f"{WF} is not valid YAML: see lint", WF)
+    d = load_or_fail(WF)
     if not isinstance(d, dict) or not isinstance(d.get("jobs"), dict):
         fail(f"{WF} has no jobs", WF)
     return d

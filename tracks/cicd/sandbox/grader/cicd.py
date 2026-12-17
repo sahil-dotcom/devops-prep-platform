@@ -3,6 +3,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -66,6 +67,7 @@ def lint(paths=(), root="/lab"):
         os.mkdir(os.path.join(tmp, ".git"))
         if os.path.isdir(os.path.join(root, ".github")):
             shutil.copytree(os.path.join(root, ".github"), os.path.join(tmp, ".github"))
+        # The same flags as actionlint() in server/validate.ts, so the editor and the check agree.
         p = subprocess.run(["actionlint", "-shellcheck=", "-pyflakes=", "-format", "{{json .}}", *paths],
                            cwd=tmp, capture_output=True, text=True, timeout=60)
         if p.returncode not in (0, 1):  # 2 and 3 are bad options or no workflows to lint, with no JSON
@@ -76,6 +78,157 @@ def lint(paths=(), root="/lab"):
         return findings
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def lint_criterion(root="."):
+    """The `lint` criterion every Lab has: actionlint's first finding over root/.github, with how many more, fails it."""
+    @criterion("lint", "actionlint reports no problems")
+    def _():
+        findings = lint(root=root)
+        if findings:
+            f = findings[0]
+            fail(f["message"] + (f" (and {len(findings) - 1} more)" if len(findings) > 1 else ""), f["filepath"], f["line"])
+
+
+def load_or_fail(path):
+    """load(path), failing the running criterion when the file is missing or not valid YAML (the lint criterion says where)."""
+    try:
+        return load(path)
+    except FileNotFoundError:
+        fail(f"{path} does not exist", path)
+    except yaml.YAMLError:
+        fail(f"{path} is not valid YAML: see lint", path)
+
+
+def runs_app_tests(script):
+    """
+    Whether a run: script runs `python -m unittest discover` on app/ (-s app, --start-directory=./app, or app as its first
+    argument). A bare `python -m unittest` from the repo root runs 0 tests: app/ has no __init__.py.
+    shortcut: a `cd app` or working-directory: app before a bare discover is not recognised; teach it if Learners write that.
+    """
+    for line in str(script or "").splitlines():
+        try:
+            words = shlex.split(line, comments=True)
+        except ValueError:
+            continue
+        for i in range(len(words) - 2):
+            if words[i:i + 3] != ["-m", "unittest", "discover"]:
+                continue
+            args, start = iter(words[i + 3:]), None
+            for a in args:
+                if a in ("-s", "--start-directory"):
+                    start = next(args, None)
+                elif a.startswith("--start-directory="):
+                    start = a.split("=", 1)[1]
+                elif a in ("-p", "--pattern", "-t", "--top-level-directory"):
+                    next(args, None)
+                    continue
+                elif a.startswith("-"):
+                    continue
+                elif a not in ("&&", "||", ";", "|"):
+                    start = a
+                break
+            if start is not None and start.rstrip("/") in ("app", "./app"):
+                return True
+    return False
+
+
+_TOKEN = re.compile(r"\s*(?:('(?:[^']|'')*')|(\d+(?:\.\d+)?)|(&&|\|\||==|!=|<=|>=|[<>!(),])|([A-Za-z_][\w.-]*))")
+_FUNCTIONS = {"startsWith": lambda a, b: str(a).lower().startswith(str(b).lower()),
+              "endsWith": lambda a, b: str(a).lower().endswith(str(b).lower()),
+              "contains": lambda a, b: str(b).lower() in str(a).lower()}
+_COMPARE = {"==": lambda a, b: a == b, "!=": lambda a, b: a != b, "<": lambda a, b: a < b, "<=": lambda a, b: a <= b,
+            ">": lambda a, b: a > b, ">=": lambda a, b: a >= b}
+
+
+def eval_expr(text, context):
+    """
+    The value of a GitHub expression (`${{ ... }}` or its inside), with `context` mapping dotted names such as
+    github.event_name to values; other names are null. Reads literals, names, ( ), !, == != < <= > >=, && and ||
+    (which return an operand, as GitHub's do) and startsWith, endsWith, contains. Strings compare ignoring case.
+    Raises ValueError on anything else.
+    shortcut: comparisons share one precedence level and do no type coercion; enough for the conditions Labs grade.
+    """
+    m = re.fullmatch(r"\s*\$\{\{(.*)\}\}\s*", str(text), re.S)
+    src, tokens, pos = m.group(1) if m else str(text), [], 0
+    while src[pos:].strip():
+        t = _TOKEN.match(src, pos)
+        if not t:
+            raise ValueError(f"cannot read {src[pos:].strip()!r}")
+        tokens.append(t.groups())
+        pos = t.end()
+    i = 0
+
+    def peek(op=None):
+        tok = tokens[i] if i < len(tokens) else (None,) * 4
+        return tok if op is None else tok[2] == op
+
+    def take(op):
+        nonlocal i
+        if not peek(op):
+            raise ValueError(f"expected {op!r} in {src.strip()!r}")
+        i += 1
+
+    def fold(v):
+        return v.lower() if isinstance(v, str) else v
+
+    def primary():
+        nonlocal i
+        string, number, op, name = peek()
+        i += 1
+        if string is not None:
+            return string[1:-1].replace("''", "'")
+        if number is not None:
+            return float(number) if "." in number else int(number)
+        if op == "(":
+            v = either()
+            take(")")
+            return v
+        if op == "!":
+            return not primary()
+        if name in ("true", "false", "null"):
+            return {"true": True, "false": False, "null": None}[name]
+        if name in _FUNCTIONS and peek("("):
+            take("(")
+            args = [either()]
+            while peek(","):
+                take(",")
+                args.append(either())
+            take(")")
+            return _FUNCTIONS[name](*args)
+        if name is not None and not peek("("):
+            return context.get(name)
+        raise ValueError(f"cannot read {src.strip()!r}")
+
+    def compare():
+        nonlocal i
+        v = primary()
+        while peek()[2] in _COMPARE:
+            op = peek()[2]
+            i += 1
+            v = _COMPARE[op](fold(v), fold(primary()))
+        return v
+
+    def both():
+        v = compare()
+        while peek("&&"):
+            take("&&")
+            r = compare()
+            v = v and r
+        return v
+
+    def either():
+        v = both()
+        while peek("||"):
+            take("||")
+            r = both()
+            v = v or r
+        return v
+
+    v = either()
+    if i < len(tokens):
+        raise ValueError(f"cannot read {src.strip()!r}")
+    return v
 
 
 # GITHUB_TOKEN scopes, as actionlint 1.7.12 lists them.

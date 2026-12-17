@@ -9,6 +9,8 @@ COPY --from=rhysd/actionlint:1.7.12 /usr/local/bin/actionlint /usr/local/bin/act
 # (python3 3.14.11, py3-yaml 6.0.4, git 2.56.1).
 RUN apk add --no-cache python3 py3-yaml git
 
-# The shared grader library every Lab's check.sh imports. Its unit tests run here, so a broken helper fails the build.
+# The shared grader library every Lab's check.sh imports, on the path of every python3. Its unit tests run here, so a broken
+# helper fails the build.
 COPY grader/ /opt/cicd/
+ENV PYTHONPATH=/opt/cicd
 RUN PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s /opt/cicd

@@ -11,7 +11,7 @@ Get the tag from the step in `build.yml` to `deploy` in `ci.yml`:
 Nothing here runs on GitHub: the check reads your workflows and never runs them. It passes when:
 
 - actionlint reports no problems, including an output name `deploy` reads that `build.yml` does not declare
-- a job in `build.yml` has an output `tag` from `steps.<id>.outputs.tag` of one of its steps
+- a job in `build.yml` has an output `tag` from an output of one of its own steps (`steps.<id>.outputs.<name>`)
 - `on.workflow_call.outputs.image-tag.value` is that job's `outputs.tag`
 - `deploy` needs `build` and reads `needs.build.outputs.image-tag`
 

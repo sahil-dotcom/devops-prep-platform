@@ -1,27 +1,20 @@
 #!/bin/sh
 # One JSON Result per line on stdout, the same five ids on every run. Graded statically: the workflow never runs.
 exec python3 -B - <<'PY'
-import sys
-sys.path.insert(0, "/opt/cicd")
-import yaml
-from cicd import criterion, fail, lint, load, uses_refs
+from cicd import criterion, eval_expr, fail, lint_criterion, load_or_fail, uses_refs
 
 WF = ".github/workflows/ci.yml"
+# The two events ci.yml runs on, as the github context of each; cancel-in-progress is evaluated in both.
+PR = {"github.event_name": "pull_request", "github.ref": "refs/pull/7/merge", "github.ref_name": "7/merge",
+      "github.head_ref": "feature", "github.base_ref": "main", "github.event.pull_request": {"number": 7}}
+MAIN = {"github.event_name": "push", "github.ref": "refs/heads/main", "github.ref_name": "main", "github.head_ref": ""}
 
 
-@criterion("lint", "actionlint reports no problems")
-def _():
-    findings = lint(root=".")
-    if findings:
-        f = findings[0]
-        fail(f["message"] + (f" (and {len(findings) - 1} more)" if len(findings) > 1 else ""), f["filepath"], f["line"])
+lint_criterion()
 
 
 def doc():
-    try:
-        d = load(WF)
-    except yaml.YAMLError:
-        fail(f"{WF} is not valid YAML: see lint", WF)
+    d = load_or_fail(WF)
     if not isinstance(d, dict) or not isinstance(d.get("jobs"), dict):
         fail(f"{WF} has no jobs", WF)
     return d
@@ -57,8 +50,14 @@ def _():
             fail(f"cancel-in-progress: true on {where} also cancels runs on main; make it an expression", WF)
         if not (isinstance(cancel, str) and "${{" in cancel):
             fail(f"{where} never cancels a superseded run: set cancel-in-progress to an expression", WF)
-        if "pull_request" not in cancel and "refs/heads/main" not in cancel:
-            fail(f"cancel-in-progress on {where} does not depend on the event or the ref: test github.event_name == 'pull_request'", WF)
+        try:
+            on_pr, on_main = (eval_expr(cancel, ctx) for ctx in (PR, MAIN))
+        except (ValueError, TypeError) as e:
+            fail(f"cannot read cancel-in-progress on {where} ({e}): test github.event_name == 'pull_request'", WF)
+        if not on_pr:
+            fail(f"cancel-in-progress on {where} is false on pull requests, so superseded PR runs go on: test github.event_name == 'pull_request'", WF)
+        if on_main:
+            fail(f"cancel-in-progress on {where} is true on a push to main, so it cancels runs every merge needs", WF)
 
 
 def caches():

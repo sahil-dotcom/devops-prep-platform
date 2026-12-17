@@ -223,9 +223,9 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
 
   // Lint as the Learner types: hadolint for Dockerfiles, the Compose schema for compose files, actionlint for workflows
   // (with the Lab's other editor files as the Learner has them, so callers are checked against local callees). No sandbox involved.
-  const file = { type: 'object', additionalProperties: false, required: ['path', 'content'], properties: { path: { type: 'string' }, content: { type: 'string' } } }
+  const editorFileSchema = { type: 'object', additionalProperties: false, required: ['path', 'content'], properties: { path: { type: 'string' }, content: { type: 'string' } } }
   app.post<{ Body: EditorFile & { files?: EditorFile[] } }>('/api/validate', {
-    schema: { body: { ...file, properties: { ...file.properties, files: { type: 'array', maxItems: 50, items: file } } } },
+    schema: { body: { ...editorFileSchema, properties: { ...editorFileSchema.properties, files: { type: 'array', maxItems: 50, items: editorFileSchema } } } },
   }, async (req) => validate(req.body.path, req.body.content, req.body.files))
 
   // Keystrokes in, output out. A text frame starting with \x01 is a control frame: {"cols","rows"} for resize.
