@@ -10,6 +10,7 @@ import type WebSocket from 'ws'
 import { testApp } from './test-helpers.ts'
 import { buildApp, type AppOptions } from './app.ts'
 import type { AssumeRole } from './aws.ts'
+import { loadLabs } from './content.ts'
 
 const docker = new Docker()
 const ACCOUNT = '111122223333'
@@ -144,4 +145,69 @@ test('deleting the SQLite file gives a new install id, so AttemptIds are never r
   const [first, second] = aws.sessions
   assert.match(second, /-1$/, 'the same attempt row id')
   assert.notEqual(first, second)
+})
+
+test('a Terraform Lab without teardown.sh is hidden, with the reason in the startup log', async (t) => {
+  const warnings: string[] = []
+  const labs = loadLabs(join(import.meta.dirname, 'fixtures', 'aws'), (m) => warnings.push(m))
+  assert.deepEqual([...labs.keys()].sort(), ['fixture-tf', 'fixture-tf-other'])
+  assert.deepEqual(warnings, ['Lab hidden: terraform/fixture-tf-no-teardown: teardown.sh is missing'])
+  const { app } = await tfApp(t, {})
+  assert.equal((await app.inject('/api/labs/fixture-tf-no-teardown')).statusCode, 404)
+})
+
+// The fixture's teardown.sh prints what it saw and fails when main.tf says fail-teardown: only a failure shows its log, so that is how these tests see it ran.
+const failTeardown = (app: Awaited<ReturnType<typeof testApp>>['app'], id: number) =>
+  app.inject({ method: 'PUT', url: `/api/attempts/${id}/files`, payload: { path: 'main.tf', content: '# fail-teardown\n' } })
+
+test('Reset runs teardown first, with the script environment and fresh credentials; a failure is shown and Passed stays Passed', async (t) => {
+  const aws = fakeAws()
+  const { app } = await tfApp(t, { aws: awsOptions(aws.assumeRole) })
+  const attempt = (await open(app)).json()
+  assert.equal((await app.inject({ method: 'POST', url: `/api/attempts/${attempt.id}/check` })).json().attempt.state, 'Passed')
+  assert.equal((await failTeardown(app, attempt.id)).statusCode, 204)
+  const reset = (await app.inject({ method: 'POST', url: `/api/attempts/${attempt.id}/reset` })).json()
+  assert.equal(reset.state, 'Passed')
+  const attemptId = aws.sessions[0].slice('attempt-'.length)
+  // Session 3: open and Check took the first two. It saw the Learner's main.tf, so it ran before setup rewrote it.
+  assert.match(reset.teardownLog, new RegExp(`teardown ran: attempt=${attemptId} automation=1 aws_access_key_id = AKIAFAKE00000003`))
+  assert.match(reset.teardownLog, /\[teardown exited with code 1\]/)
+  assert.equal(reset.setupFailed, undefined)
+
+  const again = (await app.inject({ method: 'POST', url: `/api/attempts/${attempt.id}/reset` })).json()
+  assert.equal(again.teardownLog, undefined, 'a teardown that succeeds clears the failure')
+  assert.equal(again.state, 'Passed')
+})
+
+test('leaving a Passed Attempt runs teardown before its sandbox goes; leaving an Active one does not', async (t) => {
+  const { app } = await tfApp(t, { aws: awsOptions(fakeAws().assumeRole) })
+  const openOther = () => app.inject({ method: 'POST', url: '/api/labs/fixture-tf-other/attempts' })
+  const attempt = (await open(app)).json()
+  assert.equal((await failTeardown(app, attempt.id)).statusCode, 204)
+  assert.equal((await openOther()).json().state, 'Active')
+  const back = (await open(app)).json()
+  assert.equal(back.state, 'Active')
+  assert.equal(back.teardownLog, undefined, 'no teardown on leaving an Active Attempt')
+  assert.deepEqual((await app.inject(`/api/attempts/${attempt.id}/files`)).json(), { 'main.tf': '# fail-teardown\n' })
+
+  const check = (await app.inject({ method: 'POST', url: `/api/attempts/${attempt.id}/check` })).json()
+  assert.equal(check.attempt.state, 'Passed', check.log)
+  await openOther()
+  const passed = (await open(app)).json()
+  assert.equal(passed.state, 'Passed', 'a failed teardown never changes Passed')
+  assert.equal(passed.sandbox, false)
+  assert.match(passed.teardownLog, /teardown ran: .*\[teardown exited with code 1\]/s)
+})
+
+test('starting a new Attempt runs teardown for the Gave up one it replaces', async (t) => {
+  const { app } = await tfApp(t, { aws: awsOptions(fakeAws().assumeRole) })
+  const attempt = (await open(app)).json()
+  assert.equal((await failTeardown(app, attempt.id)).statusCode, 204)
+  const gaveUp = (await app.inject({ method: 'POST', url: `/api/attempts/${attempt.id}/give-up` })).json()
+  assert.equal(gaveUp.teardownLog, undefined, 'giving up keeps the sandbox, so no teardown yet')
+  const next = (await app.inject({ method: 'POST', url: '/api/labs/fixture-tf/attempts/new' })).json()
+  assert.equal(next.number, 2)
+  const old = (await app.inject(`/api/attempts/${attempt.id}`)).json()
+  assert.equal(old.state, 'Gave up')
+  assert.match(old.teardownLog, /teardown ran: .*\[teardown exited with code 1\]/s)
 })

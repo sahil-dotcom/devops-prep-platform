@@ -35,6 +35,8 @@ const migrations = [
   // One row, made with the file: AttemptIds are <install id>-<attempt row id>, so a deleted progress file never reuses an old state key or tag.
   `create table install (id text not null);
    insert into install (id) values (lower(hex(randomblob(4))))`,
+  // The last teardown's log when it failed; null when it succeeded or never ran. Never changes the Attempt's state.
+  `alter table attempts add column teardown_log text`,
 ]
 
 export function openDb(path: string) {

@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { parse } from 'yaml'
 import { Ajv } from 'ajv'
+import { AWS_TRACK } from './aws.ts'
 
 // lab.yaml, as fixed in the Lab lifecycle ticket.
 export const labSchema = {
@@ -74,7 +75,8 @@ export function loadLab(dir: string, track: string, id: string): Lab | string {
   if (!validate(raw)) return `lab.yaml invalid: ${validate.errors!.map((e) => `${e.instancePath || '/'} ${e.message}`).join('; ')}`
   const lab = raw as Omit<Lab, 'dir' | 'instructions'>
   if (lab.id !== id || lab.track !== track) return `id and track must match the folder (${track}/${id})`
-  const missing = ['setup.sh', 'check.sh'].find((f) => !existsSync(join(dir, f)))
+  // Terraform Labs also destroy their AWS resources: teardown.sh runs before Reset and when a finished Attempt is left.
+  const missing = ['setup.sh', 'check.sh', ...(track === AWS_TRACK ? ['teardown.sh'] : [])].find((f) => !existsSync(join(dir, f)))
   if (missing) return `${missing} is missing`
   if (lab.exampleApp && !existsSync(exampleAppDir(dir))) return `exampleApp is true but the Track has no example-app folder`
   return { ...lab, dir, instructions: existsSync(join(dir, 'lab.md')) ? readFileSync(join(dir, 'lab.md'), 'utf8') : '' }

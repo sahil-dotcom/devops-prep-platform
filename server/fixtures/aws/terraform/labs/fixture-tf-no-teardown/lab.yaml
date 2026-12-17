@@ -1,0 +1,8 @@
+id: fixture-tf-no-teardown
+title: "Fixture: a Terraform Lab without teardown.sh (hidden)"
+track: terraform
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: []
+hints: []

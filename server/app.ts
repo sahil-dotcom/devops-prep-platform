@@ -40,7 +40,7 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
   const answers = answersModel(db)
   const boxes = sandboxes({ docker: new Docker(), instance, isolation })
   // Every loaded Lab, so leaving a hidden Lab's sandbox still saves the Learner's files; its Attempts reappear once it verifies.
-  const attempts = attemptsModel({ db, boxes, isolation, labs: allLabs, aws })
+  const attempts = attemptsModel({ db, boxes, isolation, labs: allLabs, aws, warn: (msg) => app.log.warn(msg) })
 
   app.register(fastifyWebsocket)
   // Localhost app that holds the Docker socket: refuse other sites (CSRF, cross-site WebSocket) and DNS-rebound Host names.

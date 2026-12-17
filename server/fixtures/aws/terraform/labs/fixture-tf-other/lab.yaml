@@ -1,0 +1,8 @@
+id: fixture-tf-other
+title: "Fixture: another Terraform Lab, to leave the first one"
+track: terraform
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: []
+hints: []

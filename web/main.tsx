@@ -21,7 +21,7 @@ type Question = {
 type Lab = LabSummary & { instructions: string; editorFiles: string[]; hintCount: number; isolation: 'sysbox' | 'privileged' }
 type Attempt = {
   id: number; state: 'Starting' | 'Active' | 'Passed' | 'Gave up'; isolation: string; number: number; resetCount: number; activeSeconds: number
-  hints: string[]; setupFailed?: boolean; setupLog?: string; sandbox?: boolean
+  hints: string[]; setupFailed?: boolean; setupLog?: string; teardownLog?: string; sandbox?: boolean
 }
 type Solution = { notes: string; check: string; files: { path: string; mine: string; solution: string }[] }
 type CheckRun = { attempt: Attempt; results: Result[]; checkError?: string; log: string }
@@ -304,6 +304,9 @@ function LabPage({ id }: { id: string }) {
       <aside className="panel res" aria-label="Results">
         {attempt?.setupFailed && !rebuilding && (
           <details open><summary>Setup failed (this does not count against you)</summary><pre>{attempt.setupLog}</pre></details>
+        )}
+        {attempt?.teardownLog && !rebuilding && (
+          <details open><summary>Teardown failed: this Attempt's AWS resources may still exist (your result is unchanged)</summary><pre>{attempt.teardownLog}</pre></details>
         )}
         {checkFailed && <p role="alert">Something went wrong: {checkFailed}</p>}
         {run?.checkError && <p role="alert">Check error (not counted as a fail): {run.checkError}</p>}

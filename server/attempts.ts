@@ -7,7 +7,7 @@ import { AWS_TRACK, credentialsFile, labCredentials, labEnv, type AwsConfig, typ
 import { Ajv } from 'ajv'
 
 export type AttemptState = 'Starting' | 'Active' | 'Passed' | 'Gave up'
-type Row = { id: number; lab_id: string; state: AttemptState; reset_count: number; reset_at: string | null; hints_used: number; active_seconds: number; number: number }
+type Row = { id: number; lab_id: string; state: AttemptState; reset_count: number; reset_at: string | null; hints_used: number; active_seconds: number; number: number; teardown_log: string | null }
 export type AttemptView = {
   id: number; labId: string; state: AttemptState; isolation: Isolation
   /** 1 for the Lab's first Attempt, 2 for the next, and so on. */
@@ -15,6 +15,8 @@ export type AttemptView = {
   /** The hints revealed so far, in lab.yaml order. */
   hints: string[]
   setupFailed?: boolean; setupLog?: string
+  /** The last teardown's log, when it failed: this Attempt's AWS resources may still exist. */
+  teardownLog?: string
   /** False when a Passed or Gave up Attempt's sandbox is gone (after leaving or a restart). */
   sandbox?: boolean
 }
@@ -54,6 +56,10 @@ export async function runScript(boxes: Sandboxes, box: string, lab: Lab, script:
   return r
 }
 
+/** A failed script's log: its output, then why it failed. */
+const failureLog = (r: Awaited<ReturnType<typeof runScript>>, what: string, timeout: number) =>
+  `${r.stdout}${r.stderr}\n[${r.timedOut ? `${what} timed out after ${timeout} s` : `${what} exited with code ${r.code}`}]`
+
 /** Starting files into /lab, then the Example App into /lab/app when the Lab opts in, then setup.sh. Returns the setup log when it fails, else undefined. */
 export async function setupLab(boxes: Sandboxes, box: string, lab: Lab, env?: string[]): Promise<string | undefined> {
   const files = join(lab.dir, 'files')
@@ -62,8 +68,13 @@ export async function setupLab(boxes: Sandboxes, box: string, lab: Lab, env?: st
   if (lab.exampleApp) await boxes.putDir(box, exampleAppDir(lab.dir), '/lab/app')
   const timeout = lab.setupTimeoutSeconds ?? 120
   const r = await runScript(boxes, box, lab, 'setup.sh', timeout, env)
-  if (r.code === 0) return undefined
-  return `${r.stdout}${r.stderr}\n[${r.timedOut ? `setup timed out after ${timeout} s` : `setup exited with code ${r.code}`}]`
+  return r.code === 0 ? undefined : failureLog(r, 'setup', timeout)
+}
+
+/** Run a Terraform Lab's teardown.sh, which destroys the Attempt's AWS resources. Returns its log when it fails, else undefined. */
+export async function teardownLab(boxes: Sandboxes, box: string, lab: Lab, env?: string[]): Promise<string | undefined> {
+  const r = await runScript(boxes, box, lab, 'teardown.sh', 180, env)
+  return r.code === 0 ? undefined : failureLog(r, 'teardown', 180)
 }
 
 /** Run check.sh and parse its results. */
@@ -77,10 +88,10 @@ export async function runCheck(boxes: Sandboxes, box: string, lab: Lab, env?: st
 /** A file of the Lab's content, or undefined when it is not there. */
 const readLab = (lab: Lab, ...p: string[]) => existsSync(join(lab.dir, ...p)) ? readFileSync(join(lab.dir, ...p), 'utf8') : undefined
 
-export function attempts({ db, boxes, isolation, labs, aws }: { db: Db; boxes: Sandboxes; isolation: Isolation; labs: Map<string, Lab>; aws?: AwsConfig }) {
+export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; boxes: Sandboxes; isolation: Isolation; labs: Map<string, Lab>; aws?: AwsConfig; warn: (msg: string) => void }) {
   const view = (r: Row, extra: Partial<AttemptView> = {}): AttemptView => ({
     id: r.id, labId: r.lab_id, state: r.state, isolation, number: r.number, resetCount: r.reset_count, activeSeconds: r.active_seconds,
-    hints: labs.get(r.lab_id)?.hints.slice(0, r.hints_used) ?? [], ...extra,
+    hints: labs.get(r.lab_id)?.hints.slice(0, r.hints_used) ?? [], ...(r.teardown_log !== null && { teardownLog: r.teardown_log }), ...extra,
   })
   const select = 'select *, (select count(*) from attempts b where b.lab_id = attempts.lab_id and b.id <= attempts.id) as number from attempts'
   const get = (id: number) => db.prepare(`${select} where id = ?`).get(id) as Row | undefined
@@ -113,6 +124,21 @@ export function attempts({ db, boxes, isolation, labs, aws }: { db: Db; boxes: S
   const env = (id: number, lab: Lab, script: boolean) => lab.track === AWS_TRACK && aws ? labEnv(aws, attemptId(id), script) : undefined
 
   /**
+   * teardown.sh in the Attempt's running sandbox, with fresh credentials; Terraform Attempts only. A failure (credentials included)
+   * is recorded on the Attempt and logged, and the caller goes on; a success clears the record.
+   */
+  async function teardown(id: number, lab: Lab, box: string) {
+    if (lab.track !== AWS_TRACK) return
+    let failed: string | undefined
+    try {
+      await refreshCredentials(id, lab, box)
+      failed = await teardownLab(boxes, box, lab, env(id, lab, true))
+    } catch (e) { failed = (e as Error).message }
+    db.prepare('update attempts set teardown_log = ? where id = ?').run(failed ?? null, id)
+    if (failed !== undefined) warn(`Teardown failed for Attempt ${attemptId(id)} (${lab.track}/${lab.id}); its AWS resources may still exist:\n${failed}`)
+  }
+
+  /**
    * Fresh sandbox, starting files into /lab, then setup.sh streamed into /run/lab, run, and deleted;
    * then the Learner's files from the latest copy taken since the last Reset (none for a new Attempt or right after a Reset).
    */
@@ -141,6 +167,8 @@ export function attempts({ db, boxes, isolation, labs, aws }: { db: Db; boxes: S
       if (b.attemptId === keep) continue
       const row = get(b.attemptId), lab = row && labs.get(row.lab_id)
       if (b.running && row?.state === 'Active' && lab) await saveCopy(row.id, lab, b.id)
+      // A finished Attempt's AWS resources go with its sandbox. An Active one's wait for the Learner's return.
+      if (b.running && (row?.state === 'Passed' || row?.state === 'Gave up') && lab) await teardown(row.id, lab, b.id)
       await boxes.destroy(b.attemptId)
     }
   }
@@ -227,11 +255,14 @@ export function attempts({ db, boxes, isolation, labs, aws }: { db: Db; boxes: S
     },
 
     /**
-     * Rebuild the sandbox from scratch. An Active Attempt goes to Starting first, so Check and autosave are refused
+     * Rebuild the sandbox from scratch, after teardown in the old one. An Active Attempt goes to Starting first, so Check and autosave are refused
      * while it rebuilds and a failed setup leaves it ready for Retry. A Passed one stays Passed.
      */
     async reset(id: number, lab: Lab): Promise<AttemptView> {
       db.prepare(`update attempts set state = iif(state = 'Passed', 'Passed', 'Starting'), reset_count = reset_count + 1, reset_at = ? where id = ?`).run(now(), id)
+      // shortcut: with no running sandbox there is nowhere to run teardown, so it is skipped; the Attempt's old resources stay (an Active one is kept by the sweep).
+      const box = await boxes.runningId(id)
+      if (box) await teardown(id, lab, box)
       return build(get(id)!, lab)
     },
 
