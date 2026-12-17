@@ -146,7 +146,7 @@ Interview Questions: all 30 from research Part 2 (8 Beginner, 11 Intermediate, 1
 - Seam 1 adds validation tests through `/api/validate`:
   - a workflow with an expression error gets a `Result` with its line;
   - a caller that omits a required input of a local callee gets the finding only when the callee is sent in `files`, and none without it, so a regression in the temp-folder setup shows up;
-  - a caller of a local composite action with an undefined input gets the finding on its `uses:` line;
+  - a caller of a local composite action with an undefined input gets the finding on the `with:` key line of that input (actionlint reports it there; broken action metadata goes on the `uses:` line);
   - messages contain repo paths, never the temporary folder;
   - an `action.yml` path on its own returns no findings.
 - Seam 2: running self-test over the CI/CD Track is the test that the content and the grader work. A fixture Lab must go stale when only the Track's sandbox folder changes.

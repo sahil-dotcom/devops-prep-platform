@@ -1,0 +1,12 @@
+id: cicd-speed-up-ci
+title: Cancel stale runs and cache dependencies
+track: cicd
+level: intermediate
+kind: lab
+exampleApp: true
+editorFiles: [.github/workflows/ci.yml]
+hints:
+  - "`concurrency:` at the top of the workflow puts runs into a group: at most one runs and one waits per group. Make the group name from `github.workflow` and the ref, so each branch and pull request gets its own."
+  - "`github.head_ref` is the pull request's branch and is empty on a push. Fall back with `||`: `${{ github.workflow }}-${{ github.head_ref || github.ref }}`."
+  - "`cancel-in-progress` takes an expression. `${{ github.event_name == 'pull_request' }}` cancels superseded PR runs and never a run on `main`."
+  - "Before the install step add `actions/cache@v4` with `path: ~/.cache/pip`, `key: pip-${{ runner.os }}-${{ hashFiles('app/requirements.txt') }}` and `restore-keys: pip-${{ runner.os }}-`. (Or set `cache: pip` on `actions/setup-python`.)"

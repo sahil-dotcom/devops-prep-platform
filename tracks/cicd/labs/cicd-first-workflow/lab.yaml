@@ -1,0 +1,12 @@
+id: cicd-first-workflow
+title: Write the first CI workflow
+track: cicd
+level: beginner
+kind: lab
+exampleApp: true
+editorFiles: [.github/workflows/ci.yml]
+hints:
+  - "A workflow has three parts: a name, `on:` (the events that start it) and `jobs:`. Each job needs `runs-on: ubuntu-latest` and a list of `steps:`."
+  - "`on:` can list several events as a map: `pull_request:` with no filter, and `push:` with `branches: [main]`."
+  - "The runner starts with an empty workspace. The first step must be `uses: actions/checkout@v4`, or there is no code to test."
+  - "A `run:` step runs a shell command: `python -m unittest discover -s app`. `timeout-minutes: 10` goes on the job, beside `runs-on`."

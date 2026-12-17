@@ -1,0 +1,2 @@
+# The privileged half: it runs after the PR workflow finishes, with a token that may comment, and never runs PR code.
+# Start it on workflow_run of the PR workflow, download that run's results artifact, and post the comment from here.

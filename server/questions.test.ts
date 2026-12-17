@@ -112,3 +112,29 @@ test("the Docker Track's 39 Interview Questions pass the structural check, six l
   assert.equal(questions.filter((q) => q.fromLab).length, 6)
   assert.ok(questions.every((q) => q.followUps.length > 0))
 })
+
+test("the CI/CD Track's 30 Interview Questions pass the structural check, 14 linked", () => {
+  const tracks = join(import.meta.dirname, '..', 'tracks')
+  const warnings: string[] = []
+  const labs = loadLabs(tracks, () => {})
+  const questions = [...loadQuestions(tracks, labs, (m) => warnings.push(m)).values()].filter((q) => q.track === 'cicd')
+  assert.deepEqual(warnings, [])
+  assert.deepEqual(Object.fromEntries(['beginner', 'intermediate', 'senior'].map((l) => [l, questions.filter((q) => q.level === l).length])), { beginner: 8, intermediate: 11, senior: 11 })
+  assert.ok(questions.every((q) => q.id.startsWith('cicd-') && !labs.has(q.id) && q.followUps.length > 0))
+  assert.deepEqual(questions.filter((q) => q.fromLab).map((q) => `${q.level} ${q.fromLab} ${q.file}`).sort(), [
+    'beginner cicd-first-workflow .github/workflows/ci.yml',
+    'beginner cicd-fix-triggers .github/workflows/ci.yml',
+    'beginner cicd-least-privilege .github/workflows/ci.yml',
+    'beginner cicd-matrix .github/workflows/ci.yml',
+    'intermediate cicd-composite-action .github/actions/setup-app/action.yml',
+    'intermediate cicd-oidc-deploy .github/workflows/deploy.yml',
+    'intermediate cicd-reusable-secrets .github/workflows/publish.yml',
+    'intermediate cicd-speed-up-ci .github/workflows/ci.yml',
+    'intermediate cicd-speed-up-ci .github/workflows/ci.yml',
+    'senior cicd-oidc-deploy trust-policy.json',
+    'senior cicd-pin-actions .github/workflows/ci.yml',
+    'senior cicd-reusable-inputs .github/workflows/ci.yml',
+    'senior cicd-reusable-inputs .github/workflows/python-ci.yml',
+    'senior cicd-safe-pr-target .github/workflows/pr-comment.yml',
+  ])
+})

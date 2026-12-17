@@ -29,7 +29,7 @@ A Lab whose setup starts in a broken state that the Learner must diagnose and re
 _Avoid_: Scenario, incident lab, troubleshooting exercise
 
 **Example App**:
-The one small web service, with its database, that every Lab in a Track works on.
+The one small web service, with a database where the Track needs one, that every Lab in a Track works on.
 _Avoid_: Demo app, sample app, starter project
 
 **Interview Question**:

@@ -1,0 +1,39 @@
+name: Deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Every job reads the code; nothing else by default.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s app
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Only this job may ask GitHub for an OIDC token; id-token: write grants no write access to the repo.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/gha-deploy
+          aws-region: eu-west-1
+      - run: aws s3 sync app/ s3://example-app-releases/app/ --delete
