@@ -24,6 +24,14 @@ _Avoid_: Session, run, try
 The known-good end state of a Lab and how to reach it, revealed when the Learner gives up.
 _Avoid_: Answer, fix, reference
 
+**Self-test**:
+Running a Lab's setup, check and Solution in a fresh sandbox, and its Teardown for a Terraform Lab, to prove the Lab works on its current content.
+_Avoid_: Lab test, verification run
+
+**Hidden Lab**:
+A Lab whose Self-test has not passed on its current content. The Learner cannot see it or act on its Attempts until it passes.
+_Avoid_: Disabled Lab, draft Lab
+
 **Break-and-fix Lab**:
 A Lab whose setup starts in a broken state that the Learner must diagnose and repair.
 _Avoid_: Scenario, incident lab, troubleshooting exercise
