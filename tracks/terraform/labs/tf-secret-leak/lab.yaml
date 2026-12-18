@@ -1,0 +1,16 @@
+id: tf-secret-leak
+title: Get the password out of state
+track: terraform
+level: senior
+kind: break-and-fix
+exampleApp: false
+# setup.sh runs terraform apply: twice the default, as for the other Labs whose setup applies (ticket 11).
+setupTimeoutSeconds: 240
+editorFiles: [main.tf, outputs.tf]
+stateBucket: true
+hints:
+  - "See the leak for yourself: terraform state pull | grep fake- shows the password in plain text: in random_password.db, in the parameter and in the output. sensitive = true hid it only on screen; terraform output -json shows it too."
+  - "An ephemeral block makes a value that Terraform never writes to state or a plan file: ephemeral \"random_password\" \"db\" { length = 20  special = false }, read as ephemeral.random_password.db.result. Replace the random_password resource with it."
+  - "An ephemeral value can go only into a write-only argument. aws_ssm_parameter has value_wo: Terraform sends it to SSM and never stores it. Replace value with value_wo, keeping the fake- prefix."
+  - "A write-only value is not in state, so Terraform cannot tell when it changed: value_wo_version = 1 tells it. Terraform sends value_wo when that number changes, so setting it now also rotates the leaked password, and raising it later rotates again."
+  - "Delete the db_password output, or output something that is not secret, such as the parameter's name. terraform apply, then terraform plan should say No changes. Read the password back with aws ssm get-parameter --with-decryption, never from Terraform."
