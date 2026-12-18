@@ -1,0 +1,13 @@
+id: tf-drift
+title: Detect and reconcile drift
+track: terraform
+level: intermediate
+kind: break-and-fix
+exampleApp: false
+editorFiles: [main.tf]
+hints:
+  - "terraform plan -refresh-only shows what changed in AWS since the last apply, and changes nothing. Read it before anything else: it lists the queue's retention and the bucket's tags."
+  - "The team keeps the retention change. Codify it: in main.tf, message_retention_seconds = 1209600, which is 14 days. Then terraform plan has nothing to change for the queue."
+  - "The tags are not kept. Leave main.tf's tags = { retention = \"30d\" } as it is: a terraform apply puts retention back and removes debug."
+  - "Do not add lifecycle { ignore_changes }: it hides the drift instead of reconciling it, and the check rejects it."
+  - "terraform refresh still exists but is deprecated: it writes AWS's values into state without showing you a plan first. terraform apply -refresh-only does the same with a plan to approve."
