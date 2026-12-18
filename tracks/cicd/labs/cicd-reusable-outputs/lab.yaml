@@ -1,0 +1,12 @@
+id: cicd-reusable-outputs
+title: Get the image tag back from a reusable workflow
+track: cicd
+level: senior
+kind: lab
+exampleApp: true
+editorFiles: [.github/workflows/ci.yml, .github/workflows/build.yml]
+hints:
+  - "A value leaves a reusable workflow in three hops: a step writes it to `$GITHUB_OUTPUT`, the job lists it under `outputs:`, and `on: workflow_call: outputs:` maps the job output to a workflow output. Then the caller reads it from the calling job."
+  - "In `build.yml`'s `build` job: `outputs: {tag: ${{ steps.tag.outputs.tag }}}`. A step's output is visible only inside its job until the job exports it."
+  - "Under `on: workflow_call:`: `outputs: {image-tag: {value: ${{ jobs.build.outputs.tag }}}}`. Only these workflow outputs reach the caller, not the callee's job outputs."
+  - "In `ci.yml`, the calling job is `build`, so `deploy` reads `${{ needs.build.outputs.image-tag }}`. Run `actionlint`: it types `needs.build.outputs` from `build.yml` and names an output that does not exist."

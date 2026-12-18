@@ -103,15 +103,17 @@ async function solve(boxes: Sandboxes, box: string, lab: Lab, hasOverlay: boolea
   }
 }
 
-/** Step 6, warnings only: the linters on every file of the Solution folder. */
+/** Step 6, warnings only: the linters on every file of the Solution folder, workflows as a set. */
 async function lint(dir: string) {
   const solution = join(dir, 'solution')
   if (!existsSync(solution)) return []
   const warnings: string[] = []
-  for (const f of (readdirSync(solution, { recursive: true }) as string[]).sort()) {
-    if (!statSync(join(solution, f)).isFile()) continue
+  const files = (readdirSync(solution, { recursive: true }) as string[]).sort().filter((f) => statSync(join(solution, f)).isFile())
+    .map((path) => ({ path, content: readFileSync(join(solution, path), 'utf8') }))
+  for (const { path: f, content } of files) {
     try {
-      for (const r of await validate(f, readFileSync(join(solution, f), 'utf8')))
+      // The other files too, so a workflow is linted with the local callees it calls.
+      for (const r of await validate(f, content, files.filter((o) => o.path !== f)))
         warnings.push(`${f}${r.line ? `:${r.line}` : ''} ${r.id}: ${r.message ?? r.title}`)
     } catch (e) { warnings.push(`${f}: could not lint (${(e as Error).message})`) }
   }

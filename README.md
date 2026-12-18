@@ -122,10 +122,11 @@ docker compose stop app && sudo rm data/progress.db && docker compose start app
 
 Requires Node 24, which runs the TypeScript server directly with no build step.
 
-The tests and the dev server also need hadolint 2.16.1 on `PATH` (the app image has it built in). Copy it from its image:
+The tests and the dev server also need hadolint 2.16.1 and actionlint 1.7.12 on `PATH` (the app image has both built in). Copy them from their images:
 
 ```sh
 c=$(docker create hadolint/hadolint:v2.16.1-alpine) && docker cp $c:/bin/hadolint ~/.local/bin/hadolint && docker rm $c
+c=$(docker create rhysd/actionlint:1.7.12) && docker cp $c:/usr/local/bin/actionlint ~/.local/bin/actionlint && docker rm $c
 ```
 
 ```sh

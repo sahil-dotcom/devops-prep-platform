@@ -180,3 +180,19 @@ test('a stateBucket Lab is skipped with a message while the state bucket does no
   assert.equal(there.reason, undefined)
   assert.equal(there.passed, true)
 })
+
+test('a CI/CD Lab gets the CI/CD sandbox: actionlint, python3 with PyYAML and git work with the network cut', async (t) => {
+  const { docker, offline } = await offlineBoxes(t)
+  const box = await offline.create(96, 'cicd')
+  assert.notEqual((await docker.getContainer(box).inspect()).Config.Image, 'docker:dind')
+  await offline.destroy(96)
+
+  const contentDir = join(tmp, 'cicd')
+  cpSync(join(import.meta.dirname, 'fixtures', 'selftest', 'cicd', 'labs', 'st-cicd'), join(contentDir, 'cicd', 'labs', 'st-cicd'), { recursive: true })
+  const [r] = await selfTest(offline, contentDir, 'st-cicd')
+  assert.equal(r.reason, undefined)
+  assert.equal(r.passed, true)
+  // Step 6 lints the Solution's workflows as a set: a caller sees its local callee, and a missing required input still warns.
+  assert.equal(r.warnings.length, 1, r.warnings.join('\n'))
+  assert.match(r.warnings[0], /^\.github\/workflows\/bad-caller\.yml:4 workflow-call: input "python-version" is required/)
+})

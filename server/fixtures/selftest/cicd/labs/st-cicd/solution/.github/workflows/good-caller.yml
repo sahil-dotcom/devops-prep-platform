@@ -1,0 +1,5 @@
+on: push
+jobs:
+  ci:
+    uses: ./.github/workflows/callee.yml
+    with: {python-version: "3.12"}

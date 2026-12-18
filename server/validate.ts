@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFile, spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import { LineCounter, parseDocument, isMap, isNode, isScalar, type Document } from 'yaml'
 import type { Result } from './attempts.ts'
@@ -12,12 +12,19 @@ const isCompose = new Ajv2020({ allErrors: true, strict: false })
 
 export const isDockerfile = (path: string) => /^(.+\.)?Dockerfile(\..+)?$/i.test(basename(path)) || /\.dockerfile$/i.test(path)
 export const isComposeFile = (path: string) => /^(docker-)?compose(\.[\w.-]+)?\.ya?ml$/.test(basename(path))
+export const isWorkflow = (path: string) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path)
 
-/** Lint one editor file by type. Other files get no results. Never touches a sandbox. */
-export async function validate(path: string, content: string): Promise<Result[]> {
+export type EditorFile = { path: string; content: string }
+
+/**
+ * Lint one editor file by type. Other files get no results. Never touches a sandbox.
+ * `files` are the Lab's other editor files as the Learner has them now; only workflow linting reads them.
+ */
+export async function validate(path: string, content: string, files: EditorFile[] = []): Promise<Result[]> {
   if (isDockerfile(path)) return hadolint(path, content)
   if (isComposeFile(path)) return compose(path, content)
   if (path.endsWith('.tf')) return tflint(path, content)
+  if (isWorkflow(path)) return actionlint(path, content, files)
   return []
 }
 
@@ -63,6 +70,36 @@ function tflint(file: string, content: string): Promise<Result[]> {
       // A parse error stops the linting, so it is the one finding to show; later errors are often knock-ons of the first.
       if (r.errors.length) return resolve([{ id: 'hcl-syntax', title: 'HCL syntax', pass: false, message: r.errors[0].summary, file, line: r.errors[0].range?.start.line ?? 1, column: r.errors[0].range?.start.column ?? 1 }])
       resolve(r.issues.map((i) => ({ id: i.rule.name, title: `${i.rule.name} (${i.rule.severity})`, pass: false, message: i.message, file, line: i.range.start.line, column: i.range.start.column })))
+    })
+  }).finally(() => rmSync(dir, { recursive: true, force: true }))
+}
+
+type ActionlintFinding = { message: string; filepath: string; line: number; column: number; kind: string }
+
+/**
+ * actionlint as a binary from the app image, in a fresh folder with an empty .git and the other files:
+ * without both it silently skips the caller checks of local reusable workflows and actions.
+ */
+function actionlint(file: string, content: string, files: EditorFile[]): Promise<Result[]> {
+  const dir = mkdtempSync(join(tmpdir(), 'actionlint-'))
+  try {
+    mkdirSync(join(dir, '.git'))
+    for (const f of [...files, { path: file, content }]) {
+      const to = resolve(dir, f.path)
+      if (!to.startsWith(dir + sep)) throw Object.assign(new Error(`${f.path} is not a path inside the Lab`), { statusCode: 400 })
+      mkdirSync(dirname(to), { recursive: true })
+      writeFileSync(to, f.content)
+    }
+  } catch (e) { rmSync(dir, { recursive: true, force: true }); return Promise.reject(e) }
+  return new Promise<Result[]>((ok, fail) => {
+    // The same flags as lint() in tracks/cicd/sandbox/grader/cicd.py, so the editor and the check agree.
+    execFile(process.env.ACTIONLINT ?? 'actionlint', ['-shellcheck=', '-pyflakes=', '-format', '{{json .}}', file], { cwd: dir, timeout: 5000 }, (err, out, stderr) => {
+      let findings: ActionlintFinding[]
+      try { findings = JSON.parse(out) } catch { return fail(new Error(`actionlint failed: ${stderr || err?.message}`)) }
+      ok(findings.filter((f) => f.filepath === file).map((f) => ({
+        id: f.kind, title: `actionlint (${f.kind})`, pass: false, file, line: f.line, column: f.column,
+        message: f.message.replaceAll(dir + sep, '').replaceAll(dir, '.'),
+      })))
     })
   }).finally(() => rmSync(dir, { recursive: true, force: true }))
 }

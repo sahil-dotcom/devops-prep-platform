@@ -18,18 +18,19 @@ function labWithSandbox(track: string) {
   return { dir, sandbox }
 }
 
-test('editing the sandbox folder of a Track with its own image makes its Labs stale', () => {
-  const { dir, sandbox } = labWithSandbox('terraform')
-  const before = contentHash(dir)
-  markVerified(tmp)
-  const lab = { dir } as Lab // unverified reads only dir; loadLab would refuse fixture-basic outside the docker Track
-  assert.equal(unverified(lab), undefined)
-  writeFileSync(join(sandbox, 'Dockerfile'), 'RUN true\n', { flag: 'a' })
-  assert.equal(unverified(lab), 'its content changed since its last self-test')
-  assert.notEqual(contentHash(dir), before)
-  writeFileSync(join(sandbox, 'extra.txt'), 'any file counts\n')
-  assert.notEqual(contentHash(dir), before)
-})
+for (const track of ['terraform', 'cicd'])
+  test(`editing the sandbox folder of a Track with its own image makes its Labs stale: ${track}`, () => {
+    const { dir, sandbox } = labWithSandbox(track)
+    const before = contentHash(dir)
+    markVerified(tmp)
+    const lab = { dir } as Lab // unverified reads only dir; loadLab would refuse fixture-basic outside the docker Track
+    assert.equal(unverified(lab), undefined)
+    writeFileSync(join(sandbox, 'Dockerfile'), 'RUN true\n', { flag: 'a' })
+    assert.equal(unverified(lab), 'its content changed since its last self-test')
+    assert.notEqual(contentHash(dir), before)
+    writeFileSync(join(sandbox, 'extra.txt'), 'any file counts\n')
+    assert.notEqual(contentHash(dir), before)
+  })
 
 test("a sandbox folder in a Track without its own image does not change its Labs' hashes", () => {
   const { dir, sandbox } = labWithSandbox('docker')

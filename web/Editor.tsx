@@ -2,24 +2,32 @@ import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'reac
 import { DiffEditor, Editor as MonacoEditor, loader } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor'
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
-import { configureMonacoYaml } from 'monaco-yaml'
+import { configureMonacoYaml, type JSONSchema } from 'monaco-yaml'
 import YamlWorker from 'monaco-yaml/yaml.worker?worker'
 import composeSchema from '../server/schemas/compose-spec.json' with { type: 'json' }
+import workflowSchema from '../server/schemas/github-workflow.json' with { type: 'json' }
+import actionSchema from '../server/schemas/github-action.json' with { type: 'json' }
 import { api } from './api.ts'
 
 // The bundled Monaco, not the wrapper's CDN default: the app must work offline.
 self.MonacoEnvironment = { getWorker: (_, label) => (label === 'yaml' ? new YamlWorker() : new EditorWorker()) }
 loader.config({ monaco })
-// Compose autocomplete and hovers from the vendored schema. Its findings come from /api/validate, so monaco-yaml does not validate.
+// Compose, workflow and action autocomplete and hovers from the vendored schemas (SchemaStore's two vendored 2026-12-16).
+// Findings come from /api/validate, so monaco-yaml does not validate. The casts: TS infers JSON imports too narrowly for JSONSchema.
 // The uri only names the schema (it must look like a URL ending in a file name); it is never fetched.
 configureMonacoYaml(monaco, {
   enableSchemaRequest: false, validate: false,
-  schemas: [{ uri: 'https://raw.githubusercontent.com/compose-spec/compose-spec/main/schema/compose-spec.json', fileMatch: ['**/compose.yaml', '**/compose.yml', '**/docker-compose.yaml', '**/docker-compose.yml', '**/compose.*.yaml', '**/compose.*.yml'], schema: composeSchema }],
+  schemas: [{ uri: 'https://raw.githubusercontent.com/compose-spec/compose-spec/main/schema/compose-spec.json', fileMatch: ['**/compose.yaml', '**/compose.yml', '**/docker-compose.yaml', '**/docker-compose.yml', '**/compose.*.yaml', '**/compose.*.yml'], schema: composeSchema },
+    { uri: 'https://json.schemastore.org/github-workflow.json', fileMatch: ['**/.github/workflows/*.yml', '**/.github/workflows/*.yaml'], schema: workflowSchema as unknown as JSONSchema },
+    { uri: 'https://json.schemastore.org/github-action.json', fileMatch: ['**/action.yml', '**/action.yaml'], schema: actionSchema as unknown as JSONSchema },
+  ],
 })
 
 export type EditorHandle = { flush(): Promise<void>; refresh(): Promise<void> }
 export type Result = { id: string; title: string; pass: boolean; message?: string; file?: string; line?: number; column?: number }
 type Files = Record<string, string>
+const isWorkflow = (p: string) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(p)
+const isAction = (p: string) => /(^|\/)action\.ya?ml$/.test(p)
 
 /**
  * Monaco tabs over the Lab's editorFiles, read from the sandbox's /lab.
@@ -50,14 +58,18 @@ export function Editor({ attemptId, files, ref, onLint }: { attemptId: number; f
     return s.queue
   }
 
-  /** Lint the file and show the findings as markers and in the results list. A slower, older answer is dropped. */
+  /**
+   * Lint the file and show the findings as markers and in the results list. A slower, older answer is dropped.
+   * A workflow is linted with every other tab's current buffer, so calls to local reusable workflows and actions are checked.
+   */
   const lint = async (p: string) => {
     const m = model(p)
     if (!m) return
     const run = (s.lintRun.get(p) ?? 0) + 1
     s.lintRun.set(p, run)
+    const others = isWorkflow(p) || isAction(p) ? files.filter((f) => f !== p).map((f) => ({ path: f, content: model(f)?.getValue() ?? '' })) : undefined
     try {
-      const results = await api<Result[]>('/api/validate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: p, content: m.getValue() }) })
+      const results = await api<Result[]>('/api/validate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: p, content: m.getValue(), files: others }) })
       if (m.isDisposed() || s.lintRun.get(p) !== run) return
       monaco.editor.setModelMarkers(m, 'lint', results.map((r) => {
         const line = Math.min(r.line ?? 1, m.getLineCount())
@@ -99,8 +111,12 @@ export function Editor({ attemptId, files, ref, onLint }: { attemptId: number; f
         s.saved.set(p, m.getValue())
         lint(p)
         subs.push(m.onDidChangeContent(() => {
-          clearTimeout(s.lintTimers.get(p))
-          s.lintTimers.set(p, setTimeout(() => lint(p), 400))
+          // actionlint reports a broken local action on the calling workflow, so an action.yml edit relints the workflows.
+          const relint = isAction(p) ? files.filter(isWorkflow) : [p]
+          for (const q of relint) {
+            clearTimeout(s.lintTimers.get(q))
+            s.lintTimers.set(q, setTimeout(() => lint(q), 400))
+          }
           clearTimeout(s.timers.get(p))
           if (m.getValue() !== s.saved.get(p)) s.timers.set(p, setTimeout(() => save(p), 1000))
         }))

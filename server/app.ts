@@ -8,7 +8,7 @@ import { openDb } from './db.ts'
 import { loadLabs, loadTracks, unverified, type Track } from './content.ts'
 import { sandboxes, type Isolation } from './sandbox.ts'
 import { attempts as attemptsModel, type AttemptState } from './attempts.ts'
-import { validate } from './validate.ts'
+import { validate, type EditorFile } from './validate.ts'
 import { answers as answersModel, loadQuestions } from './questions.ts'
 import { AWS_TRACK, Refused, type AwsConfig } from './aws.ts'
 
@@ -254,10 +254,12 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
     return reply.code(204).send()
   })
 
-  // Lint as the Learner types: hadolint for Dockerfiles, the Compose schema for compose files, tflint for .tf files. No sandbox involved.
-  app.post<{ Body: { path: string; content: string } }>('/api/validate', {
-    schema: { body: { type: 'object', additionalProperties: false, required: ['path', 'content'], properties: { path: { type: 'string' }, content: { type: 'string' } } } },
-  }, async (req) => validate(req.body.path, req.body.content))
+  // Lint as the Learner types: hadolint for Dockerfiles, the Compose schema for compose files, tflint for .tf files, actionlint for workflows
+  // (with the Lab's other editor files as the Learner has them, so callers are checked against local callees). No sandbox involved.
+  const editorFileSchema = { type: 'object', additionalProperties: false, required: ['path', 'content'], properties: { path: { type: 'string' }, content: { type: 'string' } } }
+  app.post<{ Body: EditorFile & { files?: EditorFile[] } }>('/api/validate', {
+    schema: { body: { ...editorFileSchema, properties: { ...editorFileSchema.properties, files: { type: 'array', maxItems: 50, items: editorFileSchema } } } },
+  }, async (req) => validate(req.body.path, req.body.content, req.body.files))
 
   // Keystrokes in, output out. A text frame starting with \x01 is a control frame: {"cols","rows"} for resize.
   app.register(async (scope) => {

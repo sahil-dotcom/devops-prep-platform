@@ -23,5 +23,6 @@ COPY --from=build /app/dist ./dist
 # Static binaries called per keystroke batch; never `docker run` per validation (4 to 20 s).
 COPY --from=hadolint/hadolint:v2.16.1-alpine /bin/hadolint /usr/local/bin/hadolint
 COPY --from=ghcr.io/terraform-linters/tflint:v0.66.0 /usr/local/bin/tflint /usr/local/bin/tflint
+COPY --from=rhysd/actionlint:1.7.12 /usr/local/bin/actionlint /usr/local/bin/actionlint
 # Runs as root on purpose: it drives the host Docker socket to manage sandboxes (ADR 0002).
 CMD ["node", "server/main.ts"]

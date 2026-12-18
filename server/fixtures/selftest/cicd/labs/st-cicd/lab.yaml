@@ -1,0 +1,8 @@
+id: st-cicd
+title: "Fixture: the CI/CD sandbox has actionlint, python3 with PyYAML and git"
+track: cicd
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: [ci.yml]
+hints: [Create a file named solved]

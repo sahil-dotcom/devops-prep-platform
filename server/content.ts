@@ -47,7 +47,7 @@ const validateTrack = new Ajv({ allErrors: true }).compile(trackSchema)
 /** A Lab's Track's Example App folder: tracks/<track>/example-app, beside labs/. */
 export const exampleAppDir = (labDir: string) => join(labDir, '..', '..', 'example-app')
 /** Tracks with their own sandbox image, built from tracks/<track>/sandbox/. Chosen here by Track id: content never names an image (ADR 0002). */
-export const OWN_IMAGE = new Set(['terraform'])
+export const OWN_IMAGE = new Set(['terraform', 'cicd'])
 
 const dirs = (p: string) => existsSync(p) ? readdirSync(p, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort() : []
 

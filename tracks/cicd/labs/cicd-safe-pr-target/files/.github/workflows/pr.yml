@@ -1,0 +1,31 @@
+name: PR
+
+# Runs for every pull request, forks included, so contributors get a comment with the test result.
+on:
+  pull_request_target:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: echo "Testing ${{ github.event.pull_request.title }}"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - id: tests
+        run: python -m unittest discover -s app
+      - if: always()
+        run: 'gh pr comment "$PR" --body "Tests: $OUTCOME"'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          OUTCOME: ${{ steps.tests.outcome }}

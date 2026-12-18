@@ -1,0 +1,15 @@
+title: CI/CD
+# Content order within each Level, from the CI/CD Track spec. Ids of Labs not written yet are ignored.
+labs:
+  - cicd-first-workflow
+  - cicd-fix-triggers
+  - cicd-matrix
+  - cicd-least-privilege
+  - cicd-speed-up-ci
+  - cicd-pin-actions
+  - cicd-composite-action
+  - cicd-reusable-inputs
+  - cicd-safe-pr-target
+  - cicd-oidc-deploy
+  - cicd-reusable-secrets
+  - cicd-reusable-outputs

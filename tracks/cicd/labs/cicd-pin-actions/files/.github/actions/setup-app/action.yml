@@ -1,0 +1,10 @@
+name: Set up the app
+description: Install Python and the Example App's requirements
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - run: pip install -r app/requirements.txt
+      shell: bash
