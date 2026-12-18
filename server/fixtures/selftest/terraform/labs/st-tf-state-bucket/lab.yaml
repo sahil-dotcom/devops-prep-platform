@@ -1,0 +1,9 @@
+id: st-tf-state-bucket
+title: "Self-test fixture: st-tf-state-bucket"
+track: terraform
+level: beginner
+kind: lab
+exampleApp: false
+editorFiles: []
+hints: []
+stateBucket: true

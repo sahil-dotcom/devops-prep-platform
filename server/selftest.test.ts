@@ -151,3 +151,17 @@ test('a Terraform Lab whose teardown exits non-zero fails step 7', async () => {
   assert.equal(r.passed, false)
   assert.match(r.reason ?? '', /^step 7: destroy failed\n+\[teardown exited with code 1\]$/)
 })
+
+test('a stateBucket Lab is skipped with a message while the state bucket does not exist, and runs once it does', async () => {
+  const asked: string[] = []
+  const missing = await tfRun('st-tf-state-bucket', { aws: fakeAws().config, leftovers: fakeAws().leftovers, stateBucketExists: async (_run, b) => { asked.push(b); return false } })
+  assert.equal(missing.skipped, true)
+  assert.equal(missing.reason, 'Create the state bucket on the Terraform Track page first')
+  assert.ok(!existsSync(join(missing.dir, 'selftest.json')))
+  assert.deepEqual(asked, ['tftrack-state-111122223333-us-east-1'])
+
+  const aws = fakeAws()
+  const there = await tfRun('st-tf-state-bucket', { aws: aws.config, leftovers: aws.leftovers, stateBucketExists: async () => true })
+  assert.equal(there.reason, undefined)
+  assert.equal(there.passed, true)
+})
