@@ -86,6 +86,7 @@ These add to the MVP's 64 stories; those still apply.
 ### Lab folder and script contract (additions)
 - A Terraform Lab folder adds `teardown.sh`. The Lab loader requires it for Labs in the `terraform` Track. `lab.yaml` gains one optional field, `stateBucket: true`, for the three Labs that use the state bucket.
 - `teardown.sh` is streamed in and run like `setup.sh`: as root, in `/lab`, with a 180 s timeout. Its default body runs `terraform destroy -auto-approve -input=false` in each root, then, for a Lab that uses the state bucket, deletes every version of the Attempt's state objects. Labs that leave resources outside state on purpose (L8, L9) also delete them by tag. It must succeed when nothing exists.
+  - Exception: `tf-stale-lock`'s teardown deletes its queues with the AWS CLI instead of `terraform destroy`, then its state versions. Its state may be locked by the Learner's broken run, and `destroy` of two SQS queues took about 130 s of the fixed 180 s budget (ticket 12).
 - **When teardown runs:**
   - before setup reruns on Reset;
   - before the sandbox is destroyed when a Passed or Gave up Attempt is left or replaced by a new Attempt.
@@ -100,7 +101,7 @@ These add to the MVP's 64 stories; those still apply.
 - **Local state** for every Lab except the three below. `terraform.tfstate` stays in the Attempt's `/lab`. Every `terraform.tfstate` under `/lab` is saved with the Attempt's copies, like the editor files, and put back before `setup.sh` reruns when the sandbox is rebuilt. It is never an editor file. Teardown runs while the sandbox still holds it.
 - **The state bucket** `tftrack-state-<account>-<region>` is used only by `tf-remote-backend`, `tf-stale-lock` and `tf-secret-leak`. The bootstrap does not create it. The Terraform Track page has **Create state bucket** and **Delete state bucket** buttons:
   - Create runs the AWS CLI in a throwaway Terraform sandbox with Lab-role credentials, like the sweep: the bucket, versioning, and the tag `Project=tftrack-state` (never `AttemptId`, so the sweep never matches it). It succeeds when the bucket already exists.
-  - Delete is refused while one of those three Labs has an Active or Starting Attempt. Otherwise it deletes every object version and delete marker, then the bucket.
+  - Delete is refused while one of those three Labs has an Active or Starting Attempt, or has a sandbox (any Attempt not yet left: leaving runs its teardown, which needs the state in the bucket). Otherwise it deletes every object version and delete marker, then the bucket.
   - The app records in SQLite whether it created the bucket, so the page needs no AWS call to show which button applies. The buttons themselves check AWS.
 - Opening one of the three Labs while the bucket does not exist is refused (409) with "Create the state bucket on the Terraform Track page first". Its Lab page says why.
 - The Lab role keeps `s3:*` on `tftrack-*` buckets, so it can create and delete the bucket. The bootstrap's deny on deleting the state bucket goes.
@@ -118,6 +119,7 @@ These add to the MVP's 64 stories; those still apply.
 
 ### Self-test (additions)
 - It needs the configured AWS credentials. Without them, Terraform Labs are skipped with a message, not failed.
+- A stateBucket Lab is also skipped while the state bucket does not exist: self-test never creates it. Any other refusal (wrong account, expired or invalid sign-in) fails the Lab with the reason, so the run exits 1. The summary line counts the skipped Labs.
 - Each run uses a fresh AttemptId (`selftest-<random>`).
 - **Step 7, after step 5:** run `teardown.sh`. It must exit 0, and then `GetResources` for that AttemptId must return nothing, after a 15 s retry window. Failing step 7 fails the Lab.
 - The content hash also covers `teardown.sh`, `tracks/terraform/sandbox/` and `sweep.sh`. A change to the image definition makes every Terraform Lab stale.
@@ -227,8 +229,8 @@ Approved on 2026-12-14: each default below holds.
 - Still **[unverified]** from the research, to settle while building:
   - AWS CLI v2 on the Alpine-based `docker:dind`;
   - ~~`bucket_namespace` in the pinned AWS provider~~: settled 2026-12-17 (ticket 06). Provider 6.75.0 has it, and the Lab role creates buckets with it;
-  - whether `terraform console` holds the S3 lock (L10's setup);
-  - whether `terraform test` passes the `TF_AWS_DEFAULT_TAGS_*` variables through (L12);
+  - ~~whether `terraform console` holds the S3 lock (L10's setup)~~: settled 2026-12-17 (ticket 12). It does not, so L10's setup kills a `terraform apply` waiting at its approval prompt instead;
+  - ~~whether `terraform test` passes the `TF_AWS_DEFAULT_TAGS_*` variables through (L12)~~: settled 2026-12-17 (ticket 12). It does, so the test config adds no tags;
   - real `plan` and `apply` timings. Set `checkTimeoutSeconds` from the self-test measurements. `tf-first-bucket`'s are in ticket 06.
 
   The full list is at the bottom of the research file.
