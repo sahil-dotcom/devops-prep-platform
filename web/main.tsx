@@ -112,7 +112,7 @@ function StateBucket({ exists, onChange }: { exists: boolean; onChange: (exists:
   return (
     <section aria-labelledby="state-bucket">
       <h2 id="state-bucket">State bucket</h2>
-      <p>Only the three Labs that teach S3 state use it; every other Lab keeps its state with your files. It costs only while it exists, so delete it when you are done with them.</p>
+      <p>Only the Labs that teach S3 state use it; every other Lab keeps its state with your files. It costs only while it exists, so delete it when you are done with them.</p>
       {busy ? <p role="status"><span className="spinner" aria-hidden="true" /> {busy}…</p>
         : <button onClick={() => act(exists ? 'DELETE' : 'POST')}>{exists ? 'Delete state bucket' : 'Create state bucket'}</button>}
       {error && <pre role="alert" style={{ whiteSpace: 'pre-wrap' }}>{error}</pre>}

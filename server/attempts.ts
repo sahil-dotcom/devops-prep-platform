@@ -58,8 +58,10 @@ export async function runScript(boxes: Sandboxes, box: string, lab: Lab, script:
   return r
 }
 
-/** A path in a file copy that is Terraform state, not an editor file. */
-const isState = (path: string) => /(^|\/)terraform\.tfstate$/.test(path)
+/** A path in /lab that is Terraform state: a terraform.tfstate not under .terraform/ (the backend's cache, which setup's init rewrites). */
+const isState = (path: string) => /(^|\/)terraform\.tfstate$/.test(path) && !/(^|\/)\.terraform\//.test(path)
+/** The AttemptId of a Track script's throwaway sandbox (the sweep, the state bucket buttons): no Attempt row has it, leaving another Lab skips it, cleanup removes it. */
+const TRACK_SCRIPT_BOX = 0
 
 const TEARDOWN_TIMEOUT = 180, SWEEP_TIMEOUT = 600, BUCKET_TIMEOUT = 600
 /** The Attempts the startup sweep keeps: Active, and Starting (a failed or refused setup the Learner returns to). */
@@ -133,11 +135,10 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
   const attemptId = (id: number) => `${install}-${id}`
   /** Fresh Lab-role credentials for a Terraform Attempt, undefined for other Tracks. Throws Refused. */
   const credentials = (id: number, lab: Lab) => lab.track === AWS_TRACK ? labCredentials(aws, attemptId(id)) : undefined
-  const putCredentials = (box: string, c: AwsCredentials) => writeCredentials(boxes, box, c)
   /** Rewrite a running Terraform sandbox's credentials: before Check (and teardown), and every 45 min. */
   async function rewriteCredentials(id: number, lab: Lab, box: string) {
     const c = await credentials(id, lab)
-    if (c) await putCredentials(box, c)
+    if (c) await writeCredentials(boxes, box, c)
   }
   const bucketExists = () => (db.prepare('select state_bucket from install').get() as { state_bucket: number }).state_bucket === 1
   const setBucket = (exists: boolean) => db.prepare('update install set state_bucket = ?').run(exists ? 1 : 0)
@@ -149,14 +150,14 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
    */
   async function trackScript(script: string, name: string, args: string[], env: string[], timeout: number) {
     const creds = await labCredentials(aws, `${install}-${name}`)
-    const box = await boxes.create(0, AWS_TRACK) // 0: no Attempt row has it; leaving another Lab skips it, cleanup removes it
+    const box = await boxes.create(TRACK_SCRIPT_BOX, AWS_TRACK)
     try {
-      await putCredentials(box, creds)
+      await writeCredentials(boxes, box, creds)
       await boxes.putFile(box, '/run/script.sh', readFileSync(script))
       const r = await boxes.run(box, ['sh', '/run/script.sh', ...args], { workdir: '/run', timeoutSeconds: timeout, env: [`AWS_REGION=${aws!.region}`, `STATE_BUCKET=${stateBucket(aws!)}`, ...env] })
       if (r.code !== 0) throw new Error(failureLog(r, basename(script), timeout))
       return r.stdout
-    } finally { await boxes.destroy(0) }
+    } finally { await boxes.destroy(TRACK_SCRIPT_BOX) }
   }
 
   /** The per-Attempt environment of a Terraform Attempt's execs; none for other Tracks. */
@@ -186,7 +187,7 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
     const creds = await credentials(row.id, lab) // first, so a refused Attempt starts no sandbox
     await boxes.destroy(row.id)
     const box = await boxes.create(row.id, lab.track)
-    if (creds) await putCredentials(box, creds)
+    if (creds) await writeCredentials(boxes, box, creds)
     const copy = db.prepare('select files from file_copies where attempt_id = ? and taken_at > ? order by id desc limit 1').get(row.id, row.reset_at ?? '') as { files: string } | undefined
     const saved = Object.entries<string>(copy ? JSON.parse(copy.files) : {})
     // State before setup, which reruns on it (setup is idempotent). A path with a quote would break putFile's shell quoting, so it is not put back.
@@ -207,7 +208,7 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
    */
   async function leaveOthers(keep?: number) {
     for (const b of await boxes.list()) {
-      if (b.attemptId === keep || b.attemptId === 0) continue // 0: the sweep's or a state bucket button's sandbox, still working
+      if (b.attemptId === keep || b.attemptId === TRACK_SCRIPT_BOX) continue // still working
       const { row, lab } = rowAndLab(b.attemptId)
       if (b.running && row?.state === 'Active' && lab) await saveCopy(row.id, lab, b.id)
       // A finished Attempt's AWS resources go with its sandbox. An Active one's wait for the Learner's return.
@@ -216,13 +217,13 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
     }
   }
 
-  /** Every terraform.tfstate under /lab, by path in /lab. Not under .terraform/: that is the backend's cache, which setup's init rewrites. */
+  /** Every state file (isState) under /lab, by path in /lab. */
   async function readState(box: string) {
-    const r = await boxes.run(box, ['find', '.', '-name', '.terraform', '-prune', '-o', '-name', 'terraform.tfstate', '-type', 'f', '-print0'], { workdir: '/lab' })
+    const r = await boxes.run(box, ['find', '.', '-name', 'terraform.tfstate', '-type', 'f', '-print0'], { workdir: '/lab' })
     const files: Record<string, string> = {}
-    for (const p of r.stdout.split('\0').filter(Boolean)) {
+    for (const p of r.stdout.split('\0').map((p) => p.slice(2)).filter(isState)) { // without find's ./
       const c = await boxes.run(box, ['cat', '--', p], { workdir: '/lab' })
-      if (c.code === 0) files[p.slice(2)] = c.stdout // without find's ./
+      if (c.code === 0) files[p] = c.stdout
     }
     return files
   }
@@ -333,7 +334,7 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
       }
       try {
         if (action === 'delete') setBucket(false) // first, so no Lab opens on a bucket that is going
-        const log = await trackScript(script, `state-bucket`, [action], [], BUCKET_TIMEOUT)
+        const log = await trackScript(script, 'state-bucket', [action], [], BUCKET_TIMEOUT)
         setBucket(action === 'create')
         return { stateBucket: action === 'create', log }
       } catch (e) {
