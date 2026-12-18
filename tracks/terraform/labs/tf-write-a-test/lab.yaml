@@ -1,0 +1,13 @@
+id: tf-write-a-test
+title: Write terraform test for a module
+track: terraform
+level: senior
+kind: lab
+exampleApp: false
+editorFiles: [tests/bucket.tftest.hcl]
+hints:
+  - "A test file is a list of run blocks, run in order. module { source = \"./modules/bucket\" } inside a run tests the module itself instead of the root configuration; run terraform init once after adding it. A variables { name = ... } block at the top of the file gives every run its inputs."
+  - "Give the bucket a name only this Attempt uses: name = \"tftrack-test-${var.suffix}\". A test file must declare the variables it reads, so add variable \"suffix\" { type = string }. The value comes from terraform.auto.tfvars, as for plan."
+  - "command = plan makes a run plan only, creating nothing. In it, an assert { condition = ...  error_message = ... } can read planned values that come from the configuration, such as aws_s3_bucket_versioning.this.versioning_configuration[0].status."
+  - "To prove a bad name is refused, plan with variables { name = \"reports-bucket\" } and expect_failures = [var.name]: the run passes only if that variable's validation fails."
+  - "A run without command is command = apply: it creates the real bucket, and its asserts can read output.arn. Terraform destroys everything the file created when the file finishes. Run terraform test until it says Success, then press Check."
