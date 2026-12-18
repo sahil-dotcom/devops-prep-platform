@@ -1,0 +1,14 @@
+id: tf-import-bucket
+title: Adopt a bucket made with the AWS CLI
+track: terraform
+level: intermediate
+kind: lab
+exampleApp: false
+editorFiles: [import.tf, main.tf]
+hints:
+  - "An import block says which real object becomes which resource address: import { to = aws_s3_bucket.reports  id = \"tftrack-legacy-${local.bucket_tail}\" } in import.tf. For a bucket, the id is its name."
+  - "The import block needs a resource to import into. In main.tf, write aws_s3_bucket.reports with the same bucket name and bucket_namespace = \"account-regional\", the namespace the bucket was made in. Changing either would replace the bucket."
+  - "Copy the business tags exactly: tags = { team = \"finance\", env = \"prod\" }. Leave Track and AttemptId out: the provider's default tags cover them. Read them with aws s3api get-bucket-tagging --bucket <name>."
+  - "Run terraform plan and read the first line of the summary: it must say 1 to import and 0 to add, and nothing to destroy. An update in place is fine (force_destroy, for example, lives only in state)."
+  - "terraform plan -generate-config-out=generated.tf writes a starting resource for you, but this provider version also writes attributes it computes itself, such as arn and bucket_region, and the plan then fails on them. Delete those lines, or write the resource by hand."
+  - "terraform apply, then terraform plan again: Check passes once it says No changes. Keep the import block: it does nothing once the bucket is in state, and it records how it got there."
