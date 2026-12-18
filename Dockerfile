@@ -1,15 +1,23 @@
-FROM node:24-alpine AS build
+FROM node:24-alpine3.25 AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci
 COPY . .
 RUN npm run build
 
-FROM node:24-alpine
+FROM node:24-alpine3.25 AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
+
+# The runtime is node alone: no npm, yarn or npm cache. Same Alpine as the node image, so its libstdc++ matches.
+FROM alpine:3.25
+RUN apk add --no-cache libstdc++
+COPY --from=deps /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3300 DB_PATH=/app/data/progress.db
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+COPY package.json ./
+COPY --from=deps /app/node_modules ./node_modules
 COPY server ./server
 COPY --from=build /app/dist ./dist
 # Static binaries called per keystroke batch; never `docker run` per validation (4 to 20 s).

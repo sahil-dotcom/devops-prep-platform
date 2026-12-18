@@ -2,3 +2,15 @@ node_modules
 dist
 data
 .scratch
+.git
+.claude
+# Secrets and AWS settings stay out of the build context.
+.env
+# Mounted at runtime (compose.yaml); also holds the bootstrap's provider cache, state and tfvars.
+tracks
+docs
+*.md
+# Tests are not run in the image.
+server/**/*.test.ts
+server/fixtures
+server/test-helpers.ts
