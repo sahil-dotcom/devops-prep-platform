@@ -1,0 +1,16 @@
+id: tf-remote-backend
+title: Move local state to S3 with native locking
+track: terraform
+level: intermediate
+kind: lab
+exampleApp: false
+# setup.sh runs terraform apply: twice the default, for a slow network or a busy host (measured times: ticket 11).
+setupTimeoutSeconds: 240
+editorFiles: [backend.tf]
+stateBucket: true
+hints:
+  - "A backend block lives inside terraform { }: terraform { backend \"s3\" { ... } } in backend.tf. A backend block cannot read variables, so write the bucket and key as text, or leave them out and pass them to terraform init with -backend-config."
+  - "The bucket is the state bucket, echo $TF_VAR_state_bucket. The key is attempts/<AttemptId>/terraform.tfstate, with echo $TF_VAR_attempt for the AttemptId. The region comes from AWS_REGION, so you may leave it out."
+  - "use_lockfile = true locks with a terraform.tfstate.tflock object next to the state, using S3 conditional writes. No dynamodb_table: S3 locking replaces it, and DynamoDB locking is deprecated."
+  - "terraform init -migrate-state copies the local state to the new backend, and asks first. -reconfigure would start the backend empty and copy nothing: plan would then want to create both resources again."
+  - "Check before you delete anything: terraform state list must show both resources, now read from S3. Then delete terraform.tfstate (Terraform has emptied it) and terraform.tfstate.backup (the old state, a stale copy someone could apply from) in /lab."

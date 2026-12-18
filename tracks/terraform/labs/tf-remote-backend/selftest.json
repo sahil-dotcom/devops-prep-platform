@@ -1,0 +1,8 @@
+{
+  "passed": true,
+  "ranAt": "2026-12-18T06:06:15.683Z",
+  "contentHash": "51ec8a9234184a7408c06d54451474d32403598b7a06ddefc5224bf82b358a34",
+  "warnings": [
+    "backend.tf:1 terraform_required_version: terraform \"required_version\" attribute is required"
+  ]
+}
