@@ -1,0 +1,13 @@
+id: tf-count-to-for-each
+title: Refactor count to for_each with zero destroys
+track: terraform
+level: intermediate
+kind: lab
+exampleApp: false
+editorFiles: [main.tf]
+hints:
+  - "With count, a queue's address is its position: aws_sqs_queue.q[1] is payments only because payments is second in the list. Run terraform state list to see the three addresses."
+  - "Change the list to toset([\"orders\", \"refunds\"]), count to for_each = local.queues, and count.index to each.key. Then run terraform plan, before applying anything: it wants to destroy all three queues and create two."
+  - "A moved block tells Terraform that an object changed address: moved { from = aws_sqs_queue.q[0]  to = aws_sqs_queue.q[\"orders\"] }. Write one for orders and one for refunds. Payments gets none: it is the one to destroy."
+  - "Plan again and read the summary: 0 to add, 0 to change, 1 to destroy, and the two moves listed above it. Only then terraform apply."
+  - "Keep the moved blocks after the apply: they do nothing once state has the new addresses, and a copy of the old state elsewhere still upgrades through them."
