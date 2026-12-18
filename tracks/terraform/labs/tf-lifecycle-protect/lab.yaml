@@ -1,0 +1,15 @@
+id: tf-lifecycle-protect
+title: Protect the table, replace the queue without a gap
+track: terraform
+level: senior
+kind: lab
+exampleApp: false
+# setup.sh runs terraform apply: twice the default, as for the other Labs whose setup applies (ticket 11).
+setupTimeoutSeconds: 240
+editorFiles: [main.tf]
+hints:
+  - "A lifecycle block inside a resource changes how Terraform plans that resource, not what it creates. Two of its arguments are what this Lab needs: prevent_destroy and create_before_destroy."
+  - "lifecycle { prevent_destroy = true } on aws_dynamodb_table.orders makes every plan that would destroy the table fail, terraform destroy and terraform plan -destroy included. Try terraform plan -destroy: it should end in an error that names the table."
+  - "A new release changes the queue's name, and SQS cannot rename a queue, so Terraform replaces it. By default it deletes the old queue first. lifecycle { create_before_destroy = true } on aws_sqs_queue.jobs makes the new one first."
+  - "See the next release without making it: terraform plan -var release=r2. The queue's line should say create replacement and then destroy (+/-), and the table should not appear. Do not apply that: the check plans it on its own."
+  - "Apply your lifecycle blocks with terraform apply (the plan has no changes for AWS), then terraform plan should say No changes. prevent_destroy is not a backup: deleting the resource block from the code removes the protection too."
