@@ -2,6 +2,16 @@ node_modules/
 dist/
 data/
 .env
-tracks/terraform/bootstrap/.terraform/
-tracks/terraform/bootstrap/terraform.tfstate*
+
+# Terraform: anywhere in the repo (bootstrap and any Lab run outside a sandbox).
+# .terraform.lock.hcl stays committed: Labs pin providers with it.
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
 tracks/terraform/bootstrap/terraform.tfvars
+
+# Local tool output
+graphify-out/
+.archify/
+.playwright-mcp/
