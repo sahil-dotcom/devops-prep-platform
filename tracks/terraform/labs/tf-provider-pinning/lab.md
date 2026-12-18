@@ -21,7 +21,7 @@ You need `terraform init` and `terraform providers lock`. Look at `.terraform.lo
 The check copies your files to a fresh folder, as CI would, and passes when:
 
 - Terraform reads the constraint for `hashicorp/random` as `~> 3.6`
-- the lock file records `~> 3.6` and a `random` version that it allows
+- the lock file records `~> 3.6` and still holds `random` 3.6.x
 - `terraform init -lockfile=readonly` succeeds in that fresh folder
 - locking `random` again for `linux_amd64` and `darwin_arm64` adds no checksum, so both are already there
 

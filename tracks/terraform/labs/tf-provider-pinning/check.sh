@@ -26,8 +26,9 @@ version=$(random_lock | sed -n 's/^ *version *= *"\(.*\)"/\1/p')
 minor=$(echo "$version" | sed -n 's/^3\.\([0-9]*\)\..*/\1/p')
 # init rewrites the constraints line, so it shows the lock file was made from the new versions.tf.
 locked=$(random_lock | sed -n 's/^ *constraints *= *"\(.*\)"/\1/p')
-if [ -n "$minor" ] && [ "$minor" -ge 6 ] && [ "$locked" = "~> 3.6" ]; then r lockfile "The lock file records ~> 3.6 and a hashicorp/random version it allows" true
-else r lockfile "The lock file records ~> 3.6 and a hashicorp/random version it allows" false "the lock file records hashicorp/random ${version:-nowhere} for the constraint ${locked:-none}: run terraform init after changing versions.tf" .terraform.lock.hcl; fi
+# 3.6.x: the version locked before, kept. init -upgrade, or a deleted lock file, would take the newest 3.x.
+if [ "$minor" = 6 ] && [ "$locked" = "~> 3.6" ]; then r lockfile "The lock file records ~> 3.6 and keeps hashicorp/random 3.6.x" true
+else r lockfile "The lock file records ~> 3.6 and keeps hashicorp/random 3.6.x" false "the lock file records hashicorp/random ${version:-nowhere} for the constraint ${locked:-none}: run terraform init after changing versions.tf, without -upgrade, so it keeps 3.6.x" .terraform.lock.hcl; fi
 
 # CI's view: a fresh checkout, nothing installed, and a lock file it may not change.
 ci=/tmp/ci && rm -rf "$ci" && mkdir -p "$ci" && cp ./*.tf .terraform.lock.hcl "$ci"/ 2>/dev/null

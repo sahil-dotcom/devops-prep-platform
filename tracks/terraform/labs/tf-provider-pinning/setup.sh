@@ -8,6 +8,13 @@ if ! aws sts get-caller-identity --output text >/dev/null 2>/tmp/sts.log; then
   cat /tmp/sts.log
   exit 1
 fi
+# This Lab only: the lock file holds random 3.6.3, which the sandbox's mirror lacks (it has the pinned 3.9.1), so add it from the registry.
+if [ ! -f /usr/local/share/terraform/mirror/registry.terraform.io/hashicorp/random/3.6.3.json ]; then
+  mkdir -p /tmp/random-3.6.3
+  printf 'terraform {\n  required_providers {\n    random = { source = "hashicorp/random", version = "3.6.3" }\n  }\n}\n' >/tmp/random-3.6.3/versions.tf
+  (cd /tmp/random-3.6.3 && terraform providers mirror /usr/local/share/terraform/mirror >/dev/null)
+  rm -rf /tmp/random-3.6.3
+fi
 terraform init -input=false
 # The suffix comes back from state on a rebuild, so names stay the same; with no state it is new, so a Reset never reuses a name.
 if [ ! -f terraform.auto.tfvars ]; then
