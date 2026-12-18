@@ -1,0 +1,15 @@
+id: tf-removed-handoff
+title: Stop managing a bucket without deleting it
+track: terraform
+level: senior
+kind: lab
+exampleApp: false
+# setup.sh runs terraform apply: twice the default, as for the other Labs whose setup applies (ticket 11).
+setupTimeoutSeconds: 240
+editorFiles: [main.tf]
+hints:
+  - "Deleting the resource block alone tells Terraform the bucket should not exist: the plan says 1 to destroy. Run terraform plan to see it, but do not apply that."
+  - "A removed block says a resource has left the configuration on purpose: removed { from = aws_s3_bucket.shared  lifecycle { destroy = false } } in place of the resource block. destroy = false means: forget it, and leave it in AWS."
+  - "Plan again and read it: the bucket is listed as no longer managed, with 0 to destroy. The queue must show no change. Then terraform apply."
+  - "terraform state rm aws_s3_bucket.shared also forgets the bucket, but it changes state at once, with no plan for anyone to review, and another copy of the configuration would create the bucket again. The removed block is reviewed in a plan like any other change."
+  - "Check passes once terraform plan says No changes, the bucket still holds keep.txt, and state lists only the queue. Keep the removed block: it does nothing now, and it records the hand-off."
