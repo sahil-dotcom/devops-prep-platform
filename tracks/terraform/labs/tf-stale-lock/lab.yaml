@@ -1,0 +1,16 @@
+id: tf-stale-lock
+title: Clear a dead runner's lock and finish its work
+track: terraform
+level: senior
+kind: break-and-fix
+exampleApp: false
+# setup.sh applies, then takes and abandons a real lock: twice the default, as for the other Labs whose setup applies (ticket 11).
+setupTimeoutSeconds: 240
+editorFiles: [main.tf]
+stateBucket: true
+hints:
+  - "Run terraform plan and read the whole error: Error acquiring the state lock, then the lock's ID, Path, Who and Created. The lock is the object terraform.tfstate.tflock next to the state, and it says who holds it."
+  - "Force-unlocking is safe only when the holder is really gone, or two runs would write the same state. Here the runner was terminated. Back up first: terraform state pull > /tmp/before.tfstate reads state without the lock."
+  - "terraform force-unlock <ID> deletes the lock file, after asking. Then terraform plan works again: read it. It wants to create the DLQ, and an apply would fail with QueueAlreadyExists: the runner created it before it died."
+  - "Adopt the DLQ instead: import { to = aws_sqs_queue.billing_dlq  id = <its URL> } in main.tf. The id of an SQS queue is its URL: aws sqs get-queue-url --queue-name tftrack-billing-dlq-$(terraform output -raw suffix)."
+  - "Plan again: 1 to import, and the billing queue changes in place to point at its DLQ (and the DLQ to the provider's default message size). That is the runner's unfinished work: terraform apply, then terraform plan should say No changes."
