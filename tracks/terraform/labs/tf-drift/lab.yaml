@@ -4,6 +4,8 @@ track: terraform
 level: intermediate
 kind: break-and-fix
 exampleApp: false
+# setup.sh runs terraform apply: twice the default, for a slow network or a busy host (measured times: ticket 11).
+setupTimeoutSeconds: 240
 editorFiles: [main.tf]
 hints:
   - "terraform plan -refresh-only shows what changed in AWS since the last apply, and changes nothing. Read it before anything else: it lists the queue's retention and the bucket's tags."

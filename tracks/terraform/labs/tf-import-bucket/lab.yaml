@@ -4,6 +4,8 @@ track: terraform
 level: intermediate
 kind: lab
 exampleApp: false
+# setup.sh runs terraform apply: twice the default, for a slow network or a busy host (measured times: ticket 11).
+setupTimeoutSeconds: 240
 editorFiles: [import.tf, main.tf]
 hints:
   - "An import block says which real object becomes which resource address: import { to = aws_s3_bucket.reports  id = \"tftrack-legacy-${local.bucket_tail}\" } in import.tf. For a bucket, the id is its name."

@@ -4,6 +4,8 @@ track: terraform
 level: intermediate
 kind: lab
 exampleApp: false
+# setup.sh runs terraform apply: twice the default, for a slow network or a busy host (measured times: ticket 11).
+setupTimeoutSeconds: 240
 editorFiles: [main.tf]
 hints:
   - "With count, a queue's address is its position: aws_sqs_queue.q[1] is payments only because payments is second in the list. Run terraform state list to see the three addresses."
