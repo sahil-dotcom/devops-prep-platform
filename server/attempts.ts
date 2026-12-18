@@ -142,7 +142,6 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
   const bucketExists = () => (db.prepare('select state_bucket from install').get() as { state_bucket: number }).state_bucket === 1
   const setBucket = (exists: boolean) => db.prepare('update install set state_bucket = ?').run(exists ? 1 : 0)
   const requireBucket = (lab: Lab) => { if (lab.stateBucket && !bucketExists()) throw new Refused('Create the state bucket on the Terraform Track page first') }
-  let bucketBusy = false
 
   /**
    * One of the Track's own scripts (`script`, a path) in a throwaway Terraform sandbox with fresh credentials for the session `<install id>-<name>`,
@@ -321,16 +320,17 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
 
     /**
      * The Terraform Track page's buttons: `script` (state-bucket.sh) creates or deletes the state bucket, and the record follows.
-     * Delete is refused while a stateBucket Lab has an Active or Starting Attempt: its state is in the bucket.
+     * Delete is refused while a stateBucket Lab has an Active or Starting Attempt, or any Attempt with a sandbox: its state is in the bucket.
+     * The caller runs these one at a time with the other Attempt changes.
      */
     async stateBucket(script: string, action: 'create' | 'delete') {
       if (action === 'delete') {
         const open = new Set((db.prepare(`select lab_id from attempts where ${unfinished}`).all() as { lab_id: string }[]).map((r) => r.lab_id))
+        // A finished Attempt's sandbox too: leaving it runs teardown, which needs the state in the bucket.
+        for (const b of await boxes.list()) { const row = get(b.attemptId); if (row) open.add(row.lab_id) }
         const inUse = [...labs.values()].filter((l) => l.stateBucket && open.has(l.id)).map((l) => l.title)
-        if (inUse.length) throw new Refused(`The state bucket holds the state of an unfinished Attempt of ${inUse.join(', ')}. Pass it or give it up first.`)
+        if (inUse.length) throw new Refused(`The state bucket holds the state of an Attempt of ${inUse.join(', ')}. Pass it or give it up, then open another Lab, first.`)
       }
-      if (bucketBusy) throw new Refused('The state bucket is already being created or deleted. Wait for that to finish.')
-      bucketBusy = true
       try {
         if (action === 'delete') setBucket(false) // first, so no Lab opens on a bucket that is going
         const log = await trackScript(script, `state-bucket`, [action], [], BUCKET_TIMEOUT)
@@ -339,7 +339,7 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
       } catch (e) {
         if (action === 'delete') setBucket(true) // it may still exist
         throw e instanceof Refused ? e : new Refused(`Could not ${action} the state bucket:\n${(e as Error).message}`)
-      } finally { bucketBusy = false }
+      }
     },
 
     /** Start a new Attempt; the caller checks the latest one is Passed or Gave up. Its sandbox goes: only one runs at a time. */

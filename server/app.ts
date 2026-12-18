@@ -145,9 +145,10 @@ export function buildApp({ dbPath, contentDir, instance, isolation = 'sysbox', w
   })
 
   // The state bucket, for the Labs that teach S3 state. Each waits until the AWS CLI is done in its sandbox.
+  // Serial: a Lab opening mid-Delete would start on a bucket that is going, and two clicks would run the script twice.
   const bucketScript = join(contentDir, AWS_TRACK, 'state-bucket.sh')
-  app.post(`/api/tracks/${AWS_TRACK}/state-bucket`, async () => attempts.stateBucket(bucketScript, 'create'))
-  app.delete(`/api/tracks/${AWS_TRACK}/state-bucket`, async () => attempts.stateBucket(bucketScript, 'delete'))
+  app.post(`/api/tracks/${AWS_TRACK}/state-bucket`, async () => serial(() => attempts.stateBucket(bucketScript, 'create')))
+  app.delete(`/api/tracks/${AWS_TRACK}/state-bucket`, async () => serial(() => attempts.stateBucket(bucketScript, 'delete')))
 
   // The whole question, rubric included: the flow (Key points after submitting, then the Model answer) is the page's job.
   // One local Learner who can read the content files anyway, so the server does not hold the rubric back.

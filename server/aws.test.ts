@@ -331,7 +331,7 @@ test('a successful startup sweep clears the teardown failure of the Attempts it 
   assert.match((await again.inject(`/api/attempts/${active.id}`)).json().teardownLog, /teardown exited with code 1/, 'kept, so not swept')
 })
 
-test('a stateBucket Lab is refused until the state bucket is created, and Delete is refused while its Attempt is unfinished', async (t) => {
+test('a stateBucket Lab is refused until the state bucket is created, and Delete is refused while its Attempt is unfinished or still has its sandbox', async (t) => {
   const aws = fakeAws()
   const first = await tfApp(t, { aws: awsOptions(aws.assumeRole) })
   const { app } = first
@@ -355,6 +355,9 @@ test('a stateBucket Lab is refused until the state bucket is created, and Delete
   assert.equal(busy.statusCode, 409)
   assert.match(busy.json().error, /Fixture: a Terraform Lab that uses the state bucket/)
   assert.equal((await app.inject({ method: 'POST', url: `/api/attempts/${attempt.id}/check` })).json().attempt.state, 'Passed')
+  const kept = await bucket('DELETE')
+  assert.equal(kept.statusCode, 409, 'a Passed Attempt keeps its sandbox until left: its teardown needs the state in the bucket')
+  assert.match(kept.json().error, /Fixture: a Terraform Lab that uses the state bucket/)
   assert.equal((await app.inject({ method: 'POST', url: '/api/labs/fixture-tf-other/attempts' })).json().state, 'Active')
   const deleted = await bucket('DELETE')
   assert.equal(deleted.statusCode, 200, deleted.body)
