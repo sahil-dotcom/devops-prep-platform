@@ -4,6 +4,8 @@ track: terraform
 level: senior
 kind: lab
 exampleApp: false
+# Check runs terraform test, which applies and destroys a bucket, then two plan-only mutants: 73 to 114 s measured (ticket 12).
+checkTimeoutSeconds: 300
 editorFiles: [tests/bucket.tftest.hcl]
 hints:
   - "A test file is a list of run blocks, run in order. module { source = \"./modules/bucket\" } inside a run tests the module itself instead of the root configuration; run terraform init once after adding it. A variables { name = ... } block at the top of the file gives every run its inputs."
