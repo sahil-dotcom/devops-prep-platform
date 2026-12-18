@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import type { Db } from './db.ts'
 import { exampleAppDir, type Lab } from './content.ts'
 import type { Isolation, Sandboxes } from './sandbox.ts'
-import { AWS_TRACK, credentialsFile, labCredentials, labEnv, Refused, stateBucket, type AwsConfig, type EnvKind, type AwsCredentials } from './aws.ts'
+import { AWS_TRACK, credentialsFile, labCredentials, labEnv, NO_STATE_BUCKET, Refused, stateBucket, type AwsConfig, type EnvKind, type AwsCredentials } from './aws.ts'
 import { Ajv } from 'ajv'
 
 export type AttemptState = 'Starting' | 'Active' | 'Passed' | 'Gave up'
@@ -141,7 +141,7 @@ export function attempts({ db, boxes, isolation, labs, aws, warn }: { db: Db; bo
   }
   const bucketExists = () => (db.prepare('select state_bucket from install').get() as { state_bucket: number }).state_bucket === 1
   const setBucket = (exists: boolean) => db.prepare('update install set state_bucket = ?').run(exists ? 1 : 0)
-  const requireBucket = (lab: Lab) => { if (lab.stateBucket && !bucketExists()) throw new Refused('Create the state bucket on the Terraform Track page first') }
+  const requireBucket = (lab: Lab) => { if (lab.stateBucket && !bucketExists()) throw new Refused(NO_STATE_BUCKET) }
 
   /**
    * One of the Track's own scripts (`script`, a path) in a throwaway Terraform sandbox with fresh credentials for the session `<install id>-<name>`,

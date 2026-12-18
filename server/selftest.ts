@@ -6,11 +6,14 @@ import Docker from 'dockerode'
 import { contentHash, labDirs, loadLab, type Lab } from './content.ts'
 import { sandboxes, type RunResult, type Sandboxes } from './sandbox.ts'
 import { runCheck, runScript, setupLab, teardownLab, writeCredentials, type Result } from './attempts.ts'
-import { AWS_TRACK, awsFromEnv, labCredentials, labEnv, Refused, stateBucket, type AwsConfig, type AwsCredentials } from './aws.ts'
+import { AWS_TRACK, awsFromEnv, labCredentials, labEnv, NO_STATE_BUCKET, Refused, stateBucket, type AwsConfig, type AwsCredentials } from './aws.ts'
 import { validate } from './validate.ts'
 
 export type SelfTest = { passed: boolean; ranAt: string; contentHash: string; warnings: string[] }
-/** A skipped run (a Terraform Lab with no usable AWS credentials) has its message in `reason` and writes no selftest.json. */
+/**
+ * A Terraform Lab that could not run has its message in `reason` and writes no selftest.json. It is `skipped` with no AWS settings,
+ * or for a stateBucket Lab with no state bucket; any other refusal (wrong account, expired sign-in) fails it.
+ */
 export type SelfTestRun = SelfTest & { track: string; id: string; reason?: string; skipped?: true }
 /** The ARNs of the resources still tagged with an AttemptId, looked up with `run` (a command in the Lab's sandbox, with its credentials). Tests pass a fake. */
 export type Leftovers = (run: (cmd: string[]) => Promise<RunResult>, attemptId: string) => Promise<string[]>
@@ -48,7 +51,7 @@ async function steps(boxes: Sandboxes, n: number, dir: string, track: string, id
     if (aws) await writeCredentials(boxes, box, aws.credentials)
     // Self-test never creates the Learner's state bucket: a stateBucket Lab is skipped without it, as the app refuses to open one (409).
     if (aws && lab.stateBucket && !await aws.stateBucketExists((cmd) => boxes.run(box, cmd, { env }), stateBucket(aws.config)))
-      throw new Refused('Create the state bucket on the Terraform Track page first')
+      throw new Refused(NO_STATE_BUCKET)
     let failed: string | undefined, leaked: string | undefined
     // Step 7 runs whatever steps 2 to 5 did (a throw included), so a failed run cleans up too, and its leak is reported beside the first failure.
     try { failed = await solve(boxes, box, lab, hasOverlay, hasScript, env) } finally { if (aws) leaked = await teardown(boxes, box, lab, env!, aws) }
@@ -115,31 +118,30 @@ async function lint(dir: string) {
   return warnings
 }
 
-const skip = (contentHash: string, track: string, id: string, reason: string): SelfTestRun =>
-  ({ passed: false, ranAt: new Date().toISOString(), contentHash, warnings: [], track, id, reason, skipped: true })
+const notRun = (contentHash: string, track: string, id: string, reason: string, skipped: boolean): SelfTestRun =>
+  ({ passed: false, ranAt: new Date().toISOString(), contentHash, warnings: [], track, id, reason, ...(skipped && { skipped: true as const }) })
 
 /**
  * Self-test every Lab under contentDir, or only the one with id `only`, and write each Lab's selftest.json.
- * A Terraform Lab runs on real AWS as a fresh AttemptId with the Lab role, and is skipped when that is refused (no AWS settings, or an expired sign-in), or when it is a stateBucket Lab and the state bucket does not exist.
+ * A Terraform Lab runs on real AWS as a fresh AttemptId with the Lab role. It is skipped with no AWS settings, or when it is a stateBucket Lab
+ * and the state bucket does not exist; any other refusal of the Lab role fails it.
  */
 export async function selfTest(boxes: Sandboxes, contentDir: string, only?: string, { aws, leftovers = getResources, stateBucketExists = headBucket }: SelfTestOptions = {}): Promise<SelfTestRun[]> {
   const runs: SelfTestRun[] = []
   for (const [n, { track, id, dir }] of labDirs(contentDir).filter((l) => !only || l.id === only).entries()) {
     const hash = contentHash(dir) // before the run, so an edit during the run makes the result stale
-    let awsRun: AwsRun | undefined
-    if (track === AWS_TRACK) {
-      // At most 8 random characters: tf-first-bucket's bucket name is 55 plus the AttemptId's part after the first hyphen, and S3 allows 63.
-      const attemptId = `selftest-${randomUUID().slice(0, 8)}`
-      try { awsRun = { config: aws!, attemptId, credentials: await labCredentials(aws, attemptId), leftovers, stateBucketExists } } catch (e) {
-        if (!(e instanceof Refused)) throw e
-        runs.push(skip(hash, track, id, e.message))
-        continue
-      }
-    }
     let reason: string | undefined
-    try { reason = await steps(boxes, n + 1, dir, track, id, awsRun) } catch (e) {
+    try {
+      let awsRun: AwsRun | undefined
+      if (track === AWS_TRACK) {
+        // At most 8 random characters: tf-first-bucket's bucket name is 55 plus the AttemptId's part after the first hyphen, and S3 allows 63.
+        const attemptId = `selftest-${randomUUID().slice(0, 8)}`
+        awsRun = { config: aws!, attemptId, credentials: await labCredentials(aws, attemptId), leftovers, stateBucketExists }
+      }
+      reason = await steps(boxes, n + 1, dir, track, id, awsRun)
+    } catch (e) {
       if (!(e instanceof Refused)) throw e
-      runs.push(skip(hash, track, id, e.message))
+      runs.push(notRun(hash, track, id, e.message, !aws || e.message === NO_STATE_BUCKET))
       continue
     }
     const result: SelfTest = { passed: !reason, ranAt: new Date().toISOString(), contentHash: hash, warnings: await lint(dir) }
@@ -163,5 +165,7 @@ if (import.meta.main) {
     console.log(`${r.skipped ? 'SKIP' : r.passed ? 'PASS' : 'FAIL'} ${r.track}/${r.id}${r.reason ? `: ${r.reason}` : ''}`)
     for (const w of r.warnings) console.log(`  warning: ${w}`)
   }
+  const count = (f: (r: SelfTestRun) => unknown) => runs.filter(f).length
+  console.log(`${count((r) => r.passed)} passed, ${count((r) => !r.passed && !r.skipped)} failed, ${count((r) => r.skipped)} skipped`)
   process.exit(runs.every((r) => r.passed || r.skipped) ? 0 : 1)
 }

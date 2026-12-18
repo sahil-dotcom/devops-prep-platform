@@ -136,6 +136,21 @@ test('without AWS credentials a Terraform Lab is skipped with a message, not fai
   assert.ok(!existsSync(join(r.dir, 'selftest.json')))
 })
 
+test('a refused Lab role (wrong account, expired sign-in) fails the Terraform Lab with the reason, not skipped, and leaves its selftest.json alone', async () => {
+  const wrong = fakeAws()
+  const account = await tfRun('st-tf-leak', { aws: { ...wrong.config, accountId: '999999999999' }, leftovers: wrong.leftovers })
+  assert.equal(account.skipped, undefined)
+  assert.equal(account.passed, false)
+  assert.match(account.reason ?? '', /not the sandbox account 999999999999/)
+  assert.ok(!existsSync(join(account.dir, 'selftest.json')))
+
+  const expired = Object.assign(new Error('Token is expired'), { name: 'TokenProviderError' })
+  const signIn = await tfRun('st-tf-leak', { aws: { ...wrong.config, assumeRole: async () => { throw expired } }, leftovers: wrong.leftovers })
+  assert.equal(signIn.skipped, undefined)
+  assert.equal(signIn.passed, false)
+  assert.match(signIn.reason ?? '', /sign-in has expired/)
+})
+
 test('a Terraform Lab whose teardown leaves a resource fails step 7, after the 15 s retry window', async () => {
   const aws = fakeAws()
   const r = await tfRun('st-tf-leak', { aws: aws.config, leftovers: aws.leftovers })

@@ -14,6 +14,8 @@ export const stateBucket = (aws: AwsConfig) => `tftrack-state-${aws.accountId}-$
 
 /** A refusal the Learner can fix: the API answers 409 with the message. */
 export class Refused extends Error {}
+/** Why a stateBucket Lab does not open (409), and why self-test skips it. */
+export const NO_STATE_BUCKET = 'Create the state bucket on the Terraform Track page first'
 
 /** The real AssumeRole: the base profile from the read-only ~/.aws (an IAM Identity Center session), then the Lab role for 1 h. */
 export function stsAssumeRole({ profile, roleArn, region }: { profile: string; roleArn: string; region: string }): AssumeRole {
