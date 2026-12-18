@@ -112,3 +112,22 @@ test("the Docker Track's 39 Interview Questions pass the structural check, six l
   assert.equal(questions.filter((q) => q.fromLab).length, 6)
   assert.ok(questions.every((q) => q.followUps.length > 0))
 })
+
+test("the Terraform Track's 31 Interview Questions pass the structural check, 17 linked to a Lab file", () => {
+  const tracks = join(import.meta.dirname, '..', 'tracks')
+  const warnings: string[] = []
+  const questions = [...loadQuestions(tracks, loadLabs(tracks, () => {}), (m) => warnings.push(m)).values()].filter((q) => q.track === 'terraform')
+  assert.deepEqual(warnings, [])
+  assert.deepEqual(Object.fromEntries(['beginner', 'intermediate', 'senior'].map((l) => [l, questions.filter((q) => q.level === l).length])), { beginner: 8, intermediate: 12, senior: 11 })
+  // The spec's syllabus table; the loader has already checked each file exists in the Lab.
+  assert.deepEqual(Object.fromEntries(questions.filter((q) => q.fromLab).map((q) => [q.id, q.fromLab])), {
+    'tf-console-drift': 'tf-drift', 'tf-count-vs-for-each': 'tf-count-to-for-each', 'tf-import-clickops': 'tf-import-bucket',
+    'tf-lifecycle': 'tf-lifecycle-protect', 'tf-lock-after-crash': 'tf-stale-lock', 'tf-lock-file': 'tf-provider-pinning',
+    'tf-migrate-backend': 'tf-remote-backend', 'tf-prod-db-destroyed': 'tf-lifecycle-protect', 'tf-refactor-count': 'tf-count-to-for-each',
+    'tf-removed-block': 'tf-removed-handoff', 'tf-rename-into-module': 'tf-count-to-for-each', 'tf-s3-backend': 'tf-remote-backend',
+    'tf-secrets-in-state': 'tf-secret-leak', 'tf-sensitive-variable': 'tf-secret-leak', 'tf-testing-modules': 'tf-write-a-test',
+    'tf-validate-vs-plan': 'tf-fix-validate', 'tf-version-constraints': 'tf-provider-pinning',
+  })
+  assert.ok(questions.every((q) => !q.fromLab || q.file), 'every linked question names its Lab file')
+  assert.ok(questions.every((q) => q.followUps.length > 0))
+})
