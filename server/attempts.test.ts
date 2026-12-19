@@ -65,6 +65,7 @@ test('starting an Attempt reaches Active in a Sysbox sandbox, and the terminal r
   assert.equal(info.HostConfig.Privileged, false)
   assert.equal(info.HostConfig.Memory, 1024 ** 3)
   assert.equal(info.HostConfig.NanoCpus, 1e9)
+  assert.equal(info.HostConfig.PidsLimit, 1024)
   assert.ok(info.NetworkSettings.Networks.labnet)
   assert.ok(!info.Mounts.some((m) => m.Type === 'bind'), 'no host bind mounts')
 

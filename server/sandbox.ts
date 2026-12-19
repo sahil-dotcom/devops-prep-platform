@@ -69,7 +69,8 @@ export function sandboxes({ docker, instance, isolation, network = 'labnet' }: {
         name, Image: image, Cmd: MIRROR, Labels: attemptLabels,
         HostConfig: {
           ...(isolation === 'sysbox' ? { Runtime: 'sysbox-runc' } : { Privileged: true }),
-          Memory: 1024 ** 3, NanoCpus: 1e9, NetworkMode: network,
+          // PidsLimit: a fork bomb in the sandbox (its own engine and containers included) stops at 1024, not at the host's PID table.
+          Memory: 1024 ** 3, NanoCpus: 1e9, PidsLimit: 1024, NetworkMode: network,
           Mounts: [{ Type: 'volume', Source: `${name}-docker`, Target: '/var/lib/docker', VolumeOptions: { Labels: attemptLabels, NoCopy: false, DriverConfig: { Name: 'local', Options: {} } } }],
         },
       })
