@@ -1,6 +1,6 @@
 # One Sysbox container with its own Docker engine per Lab attempt
 
-Each Lab attempt runs in a throwaway `docker:dind` container started with `--runtime=sysbox-runc`. It gets its own named volume at `/var/lib/docker`, a 1 GB memory and 1 CPU cap, and a user-defined `labnet` bridge shared with one `registry:2` pull-through cache. It has no `--privileged`, no host Docker socket and no writable host bind mounts. Privileged `docker:dind` stays as a fallback behind a flag, labelled in the UI as weaker isolation.
+Each Lab attempt runs in a throwaway `docker:dind` container started with `--runtime=sysbox-runc`. It gets its own named volume at `/var/lib/docker`, a 1 GB memory, 1 CPU and 1024-process cap, and a user-defined `labnet` bridge shared with one `registry:2` pull-through cache. It has no `--privileged`, no host Docker socket and no writable host bind mounts. Privileged `docker:dind` stays as a fallback behind a flag, labelled in the UI as weaker isolation.
 
 We chose Sysbox because it is the only option that runs a nested engine without `--privileged`. A breakout from a privileged sandbox reaches the WSL distro and, through `/mnt/c`, the Windows profile. The prototype also showed Sysbox is faster and lighter on this host: about 8 s to a prompt against 11-33 s, about 9 s to reset, and about 150 MiB peak during a multi-stage build against 354-486 MiB.
 
